@@ -826,7 +826,7 @@
       const canvas=document.createElement("canvas");
       const context=canvas.getContext("2d");
       if(!context || !img.naturalWidth || !img.naturalHeight) throw new Error("No se puede preparar la fotografía.");
-      let size=Math.min(1200,Math.max(img.naturalWidth,img.naturalHeight)), result=null;
+      let size=Math.max(160,Math.min(1200,Math.max(img.naturalWidth,img.naturalHeight))), result=null;
       while(size>=160 && !result) {
         const scale=Math.min(1,size/Math.max(img.naturalWidth,img.naturalHeight));
         canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
@@ -1564,7 +1564,7 @@
       adminWordRows.clear();
       editingTeacherCourseWordId=null;
       $("teacher-word-form").reset();
-    setTeacherPhoto();
+      setTeacherPhoto();
       $("teacher-word-form-title").textContent="Nueva palabra";
       $("teacher-word-save").textContent="Guardar como pendiente";
       $("teacher-word-message").textContent="";
