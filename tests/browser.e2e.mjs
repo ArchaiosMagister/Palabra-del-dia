@@ -352,7 +352,26 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.match(forbidden.error?.message||"",/Solo el profesor/);
       assert.ok(!db.state.byCourse.get(site.course).some(row=>row.words.term==="Prohibida"));
 
-      await teacher.locator("#teacher-word-manager > summary").click();
+      assert.equal(await teacher.locator("#teacher-word-manager").count(),1);
+      assert.equal(await teacher.locator("#teacher-word-editor:visible").count(),0,"Editor initially closed");
+      const adminSearch=teacher.locator("#admin-word-search"),adminState=teacher.locator("#admin-word-state"),adminPhoto=teacher.locator("#admin-word-photo");
+      await adminSearch.fill("antigua");
+      assert.equal(await teacher.locator("#admin-list .admin-row").count(),1);
+      await adminState.selectOption("pending");
+      assert.equal(await teacher.locator("#admin-list .admin-row").count(),0);
+      await adminSearch.fill("");
+      assert.equal(await teacher.locator("#admin-list .admin-row").count(),2);
+      await adminPhoto.selectOption("with");
+      assert.equal(await teacher.locator("#admin-list .admin-row").count(),2);
+      await adminState.selectOption("explained");
+      assert.equal(await teacher.locator("#admin-list .admin-row").count(),1);
+      await adminPhoto.selectOption("without");
+      assert.equal(await teacher.locator("#admin-list .admin-row").count(),1);
+      await adminState.selectOption("all");
+      await adminPhoto.selectOption("all");
+      await teacher.locator("#teacher-word-add").click();
+      assert.equal(await teacher.locator("#teacher-word-editor:visible").count(),1);
+      assert.equal(await student.locator("#teacher-word-add:visible").count(),0);
       const newTerm="Palabra añadida "+site.name;
       await teacher.locator("#teacher-word-term").fill(newTerm);
       await teacher.locator("#teacher-word-origin").fill("Del latín <script>alert(1)</script>");
@@ -367,6 +386,17 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.ok((await teacher.locator("#teacher-word-preview-card").innerText()).includes("Primera definición"));
       assert.equal(await teacher.locator("#teacher-word-preview-card script").count(),0,"Preview escapes injected markup");
       assert.equal(await teacher.locator("#teacher-word-preview-card .entry-label").count(),3,"Preview follows existing card structure");
+      // Declining a close or change of record preserves the whole unsaved draft.
+      teacher.once("dialog",async dialog=>{assert.match(dialog.message(),/cambios sin guardar/);await dialog.dismiss();});
+      await teacher.locator("#teacher-word-close").click();
+      assert.equal(await teacher.locator("#teacher-word-term").inputValue(),newTerm);
+      teacher.once("dialog",async dialog=>{assert.match(dialog.message(),/cambios sin guardar/);await dialog.dismiss();});
+      await teacher.locator("#admin-list .admin-row").filter({hasText:"Antigua"}).locator("[data-edit-course-word]").click();
+      assert.equal(await teacher.locator("#teacher-word-term").inputValue(),newTerm);
+      assert.equal(await teacher.locator("#teacher-word-preview-card .word-photo").count(),1);
+      teacher.once("dialog",async dialog=>{assert.match(dialog.message(),/cambios sin guardar/);await dialog.dismiss();});
+      await teacher.locator("#teacher-word-manager > summary").click();
+      assert.equal(await teacher.locator("#teacher-word-manager").getAttribute("open"),"");
       // Native selection + toolbar: desktop and phone viewport, both engines.
       const definition=teacher.locator("#teacher-word-definition");
       const formatButton=key=>teacher.locator(".teacher-word-field").filter({has:definition}).locator('[data-format="'+key+'"]');
@@ -430,6 +460,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       // Editing an already-explained card retains its publication timestamp.
       const prior=db.state.byCourse.get(site.course).find(row=>row.id===site.name+"-prior");
       const priorDate=prior.explained_at;
+      teacher.once("dialog",async dialog=>{assert.match(dialog.message(),/cambios sin guardar/);await dialog.accept();});
       await teacher.locator("#admin-list .admin-row").filter({hasText:"Antigua"}).locator("[data-edit-course-word]").click();
       assert.equal(await teacher.locator("#teacher-word-term").inputValue(),"Antigua");
       await teacher.locator("#teacher-word-term").fill("Antigua revisada");
@@ -446,6 +477,16 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#entry-dialog strong").filter({hasText:"Definición antigua"}).count(),1);
       assert.equal(await student.locator("#entry-dialog img").count(),0,"Stored HTML remains escaped");
 
+      await teacher.locator("#teacher-word-close").click();
+      assert.equal(await teacher.locator("#teacher-word-editor:visible").count(),0,"Clean editor closes without warning");
+      await teacher.locator("#teacher-word-add").click();
+      assert.equal(await teacher.locator("#teacher-word-term").inputValue(),"");
+      assert.equal(await teacher.locator("#teacher-word-preview-card .word-photo").count(),0);
+      await teacher.locator("#teacher-word-term").fill("Borrador a descartar");
+      teacher.once("dialog",async dialog=>{assert.match(dialog.message(),/cambios sin guardar/);await dialog.accept();});
+      await teacher.locator("#teacher-word-close").click();
+      assert.equal(await teacher.locator("#teacher-word-editor:visible").count(),0);
+      assert.ok(!db.state.byCourse.get(site.course).some(row=>row.words.term==="Borrador a descartar"));
       assert.equal(db.votes.get(revealed),5,"Word editing never deletes past votes");
       assert.ok(errors.length===0,errors.join("\n"));
       await teacherContext.close();

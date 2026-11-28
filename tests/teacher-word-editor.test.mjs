@@ -82,3 +82,19 @@ for(const name of ["index.html","4eso/index.html"]){
     assert.doesNotMatch(page.slice(page.indexOf("function pendingCardMarkup"),page.indexOf("function renderPendingWords")),/wordPhotoMarkup/);
   });
 }
+
+for(const name of ["index.html","4eso/index.html"]){
+  test(name+": one dictionary administration with shared editor, filters and draft safeguards",()=>{
+    const page=read(name);
+    assert.equal((page.match(/<summary>Administración del diccionario<\/summary>/g)||[]).length,1);
+    assert.doesNotMatch(page,/<summary>Añadir o editar palabras<\/summary>/);
+    const section=page.slice(page.indexOf('id="teacher-word-manager"'),page.indexOf("<summary>Propuestas de los alumnos</summary>"));
+    for(const id of ["teacher-word-add","teacher-word-editor","teacher-word-close","admin-word-search","admin-word-state","admin-word-photo","admin-list"])
+      assert.ok(section.includes('id="'+id+'"'));
+    assert.match(page,/function teacherWordDirty\(/);
+    assert.match(page,/window\.confirm\("Hay cambios sin guardar/);
+    assert.match(page,/teacherWordBaseline=JSON\.stringify\(values\)/);
+    assert.match(page,/generation!==adminLoadGeneration/);
+    assert.match(page,/if\(!row\?\.words \|\| !canLeaveTeacherWordEditor\(\)\) return/);
+  });
+}
