@@ -208,6 +208,16 @@
     .teacher-word-form label{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:13px;font-weight:600}
     .teacher-word-form input,.teacher-word-form textarea{width:100%;min-width:0;font:inherit;font-size:16px;color:var(--ink);background:var(--paper2);border:1px solid var(--line);border-radius:4px;padding:10px 12px}
     .teacher-word-form textarea{min-height:88px;resize:vertical;line-height:1.5}
+    .teacher-word-field{display:grid;gap:5px;min-width:0}
+    .teacher-word-format-help{margin:0;color:var(--muted)}
+    .teacher-word-format-toolbar{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+    .teacher-word-format-toolbar button{min-width:44px;min-height:44px;padding:6px 10px;font-size:16px;line-height:1.2;flex:none;touch-action:manipulation}
+    .teacher-word-format-toolbar button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+    .teacher-word-format-toolbar button[data-format="b"]{font-weight:700}
+    .teacher-word-format-toolbar button[data-format="i"]{font-style:italic}
+    .teacher-word-format-toolbar button[data-format="u"]{text-decoration:underline}
+    .teacher-word-format-toolbar button[data-format="s"]{text-decoration:line-through}
+
     .teacher-word-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
     .teacher-word-actions button{min-height:44px}
     .teacher-word-form #teacher-word-message{margin:0;min-height:1.5em}
@@ -627,15 +637,16 @@
           <label>Palabra o expresión
             <input id="teacher-word-term" name="term" type="text" maxlength="160" required placeholder="Escribe la palabra o expresión">
           </label>
-          <label>Origen
+          <p class="small teacher-word-format-help">Selecciona texto y pulsa un botón de formato. Las marcas se guardan en el campo; la vista previa muestra el resultado real. La cursiva latina automática se conserva.</p>
+          <div class="teacher-word-field"><label for="teacher-word-origin">Origen</label>
             <textarea id="teacher-word-origin" name="origin" maxlength="4000" placeholder="Etimología y lengua de procedencia…"></textarea>
-          </label>
-          <label>Significado
+          </div>
+          <div class="teacher-word-field"><label for="teacher-word-definition">Significado</label>
             <textarea id="teacher-word-definition" name="definition" maxlength="4000" placeholder="Explicación del significado…"></textarea>
-          </label>
-          <label>Más información
+          </div>
+          <div class="teacher-word-field"><label for="teacher-word-story">Más información</label>
             <textarea id="teacher-word-story" name="story" maxlength="12000" placeholder="Historia, curiosidades, ejemplos…"></textarea>
-          </label>
+          </div>
           <div class="teacher-word-actions">
             <button id="teacher-word-save" type="submit" class="primary">Guardar como pendiente</button>
             <button id="teacher-word-new" type="button" class="secondary">Nueva ficha</button>
@@ -1086,11 +1097,133 @@
     const safe = escapeHtml(plain);
     return safe.replace(latinPattern, (match, before, term) => before + '<span class="latin-term">' + term + '</span>');
   };
-  const formatText = value => {
-    const plain = String(value ?? "").replace(/(?:&amp;)*(?:&lt;|<)\/?em(?:&gt;|>)/gi, "");
+  // Only balanced, attribute-free formatting tokens are interpreted. All other
+  // text is escaped by the existing renderer; HTML is never trusted.
+  const wordFormatTags={b:"strong",i:"em",u:"u",s:"s"};
+  const wordFormatOrder=Object.keys(wordFormatTags);
+  function wordMarkupParts(value) {
+    const raw=String(value??"");
+    const tokens=Array.from(raw.matchAll(/<\/?([bius])>/g),m=>({
+      start:m.index,end:m.index+m[0].length,key:m[1],close:m[0][1]==="/",valid:false
+    }));
+    const stack=[];
+    for(const token of tokens) {
+      if(!token.close) stack.push(token);
+      else if(stack.at(-1)?.key===token.key) {
+        stack.pop().valid=true;
+        token.valid=true;
+      }
+    }
+    const depths={b:0,i:0,u:0,s:0}, parts=[];
+    let cursor=0;
+    const append=end=>{
+      if(end>cursor) parts.push({text:raw.slice(cursor,end),start:cursor,
+        marks:wordFormatOrder.filter(key=>depths[key]>0)});
+    };
+    for(const token of tokens) {
+      if(!token.valid) continue;
+      append(token.start);
+      depths[token.key]+=token.close?-1:1;
+      cursor=token.end;
+    }
+    append(raw.length);
+    return parts;
+  }
+  const plainWordText=value=>wordMarkupParts(value).map(part=>part.text).join("");
+  function renderWordMarkup(value,renderText) {
+    return wordMarkupParts(value).map(({text,marks})=>
+      marks.map(key=>"<"+wordFormatTags[key]+">").join("")+
+      renderText(text)+
+      [...marks].reverse().map(key=>"</"+wordFormatTags[key]+">").join("")
+    ).join("");
+  }
+
+  // Native textarea selection works with the OS touch handles and keyboards.
+  // Rebuild the limited markup to handle partial selections and combined styles.
+  function changeTeacherWordFormat(value,start,end,format) {
+    const chars=[];
+    for(const part of wordMarkupParts(value)) {
+      for(let i=0;i<part.text.length;i++) {
+        chars.push({text:part.text[i],marks:[...part.marks],
+          selected:part.start+i>=start&&part.start+i<end});
+      }
+    }
+    const selected=chars.filter(ch=>ch.selected);
+    if(!selected.length) return null;
+    const remove=format==="clear"||selected.every(ch=>ch.marks.includes(format));
+    for(const ch of selected) {
+      ch.marks=format==="clear"?[]:wordFormatOrder.filter(key=>
+        key===format?!remove:ch.marks.includes(key));
+    }
+    let result="",active=[],selectionStart=null,selectionEnd=null;
+    for(const ch of chars) {
+      let common=0;
+      while(common<active.length&&common<ch.marks.length&&active[common]===ch.marks[common]) common++;
+      result+=active.slice(common).reverse().map(key=>"</"+key+">").join("");
+      result+=ch.marks.slice(common).map(key=>"<"+key+">").join("");
+      active=ch.marks;
+      if(ch.selected&&selectionStart===null) selectionStart=result.length;
+      result+=ch.text;
+      if(ch.selected) selectionEnd=result.length;
+    }
+    result+=[...active].reverse().map(key=>"</"+key+">").join("");
+    return {value:result,start:selectionStart,end:selectionEnd};
+  }
+
+  function setupTeacherWordFormatting() {
+    const controls=[
+      ["b","N","Negrita"],["i","C","Cursiva"],["u","S","Subrayado"],
+      ["s","T","Tachado"],["clear","Tx","Quitar formato manual"]
+    ];
+    for(const field of ["origin","definition","story"]) {
+      const input=$("teacher-word-"+field);
+      const toolbar=document.createElement("div");
+      toolbar.className="teacher-word-format-toolbar";
+      toolbar.setAttribute("role","group");
+      toolbar.setAttribute("aria-label","Formato: "+input.previousElementSibling.textContent);
+      input.before(toolbar);
+      let selection=null;
+      const capture=()=>{selection={start:input.selectionStart,end:input.selectionEnd,value:input.value};};
+      for(const type of ["select","input","keyup","pointerup","blur"]) input.addEventListener(type,capture);
+      document.addEventListener("selectionchange",()=>{if(document.activeElement===input) capture();});
+      for(const [format,label,description] of controls) {
+        const button=document.createElement("button");
+        button.type="button";button.className="secondary";
+        button.dataset.format=format;
+        button.textContent=label;button.title=description;button.setAttribute("aria-label",description);
+        button.addEventListener("pointerdown",event=>{
+          if(document.activeElement===input) capture();
+          if(event.pointerType==="mouse") event.preventDefault();
+        });
+        button.addEventListener("click",()=>{
+          const saved=selection?.value===input.value?selection:null;
+          const result=changeTeacherWordFormat(input.value,saved?.start??input.selectionStart,
+            saved?.end??input.selectionEnd,format);
+          if(!result) {
+            $("teacher-word-message").textContent="Selecciona primero el fragmento que quieres formatear.";
+            input.focus({preventScroll:true});
+            return;
+          }
+          if(result.value.length>input.maxLength) {
+            $("teacher-word-message").textContent="El formato supera el límite de longitud de este campo.";
+            return;
+          }
+          input.focus({preventScroll:true});
+          input.setRangeText(result.value,0,input.value.length,"preserve");
+          input.setSelectionRange(result.start,result.end);
+          capture();
+          $("teacher-word-message").textContent="";
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        toolbar.append(button);
+      }
+    }
+  }
+  const formatText = value => renderWordMarkup(value, text => {
+    const plain = text.replace(/(?:&amp;)*(?:&lt;|<)\/?em(?:&gt;|>)/gi, "");
     const safe = escapeHtml(plain);
     return safe.replace(latinPattern, (match, before, latin) => before + "<em>" + latin + "</em>");
-  };
+  });
   const showNotice = message => { $("notice").textContent = message; $("notice").classList.remove("hidden"); };
   const hideNotice = () => $("notice").classList.add("hidden");
   const selectedCourseName = () => courses.find(c => c.id === selectedCourse)?.name || "";
@@ -1185,6 +1318,7 @@
     $("logout").addEventListener("click", logout);
     $("teacher-logout").addEventListener("click", logout);
     $("proposal-submit").addEventListener("click", submitProposal);
+    setupTeacherWordFormatting();
     $("teacher-word-form").addEventListener("input",renderTeacherWordPreview);
     $("teacher-word-form").addEventListener("submit",event=>void saveTeacherWord(event));
     $("teacher-word-new").addEventListener("click",resetTeacherWordForm);
@@ -1893,7 +2027,7 @@
     const getRating=e=>Number(ratingByWord.get(e.id)?.average_rating||0);
     const alphabetical=(a,b)=>a.term.localeCompare(b.term,"es");
     const visible=entries.filter(e=>[e.term,e.origin,e.definition,e.story]
-      .some(v=>(v||"").toLocaleLowerCase("es").includes(query)));
+      .some(v=>plainWordText(v).toLocaleLowerCase("es").includes(query)));
     switch($("word-sort").value) {
       case "rating":
         visible.sort((a,b)=>getRating(b)-getRating(a)||getVotes(b)-getVotes(a)||alphabetical(a,b));
@@ -1906,7 +2040,7 @@
     }
     if(!visible.length) { $("cards").innerHTML='<div class="empty">No hay fichas que coincidan con la búsqueda.</div>'; return; }
     $("cards").innerHTML=visible.map(e=>{
-      const excerpt=(e.definition||e.origin||e.story||"").replace(/\s+/g," ").trim();
+      const excerpt=plainWordText(e.definition||e.origin||e.story||"").replace(/\s+/g," ").trim();
       const shortText=excerpt.length>150?excerpt.slice(0,147).trimEnd()+"…":excerpt;
       const votes=getVotes(e), rating=getRating(e);
       const score=votes?'★ '+rating.toFixed(2).replace(".",","):'☆ Sin valorar';
