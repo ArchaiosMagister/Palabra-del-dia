@@ -363,7 +363,15 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await formatButton("u").click();
       assert.equal(await teacher.locator("#teacher-word-preview-card u").filter({hasText:"Primera"}).count(),1);
       assert.ok(await formatButton("u").evaluate(button=>button.getBoundingClientRect().height>=44));
-      assert.ok(await teacher.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+      const overflow=await teacher.evaluate(()=>{
+        const width=window.innerWidth;
+        return {width,scrollWidth:document.documentElement.scrollWidth,
+          offenders:[...document.querySelectorAll("body *")].filter(el=>{
+            const r=el.getBoundingClientRect();
+            return r.width>0&&r.right>width+1;
+          }).slice(0,15).map(el=>({tag:el.tagName,id:el.id,className:String(el.className),right:el.getBoundingClientRect().right}))};
+      });
+      assert.ok(overflow.scrollWidth<=overflow.width,JSON.stringify(overflow));
       await teacher.setViewportSize({width:1024,height:768});
 
       await teacher.locator("#teacher-word-save").click();
