@@ -40,7 +40,7 @@ const mockSdk=String.raw`
   const authUser={id:role==="teacher"?"mock-teacher":role==="student"?"mock-student":null};
   window.supabase={createClient:()=>({
     from,
-    rpc:async(name,args)=>name==="manage_teacher_word"
+    rpc:async(name,args)=>["manage_teacher_word","manage_teacher_word_photo"].includes(name)
       ?window.__mockQuery({table:"rpc/manage_teacher_word",args,role,course:site})
       :({data:1,error:null}),
     auth:{
@@ -90,7 +90,7 @@ function mockDb(){
         return {data:null,error:{message:"La ficha no pertenece a este curso"}};
       if(rows.some(row=>row.id!==current?.id&&row.words.term.trim().toLocaleLowerCase()===term.toLocaleLowerCase()))
         return {data:null,error:{message:"Ya existe una palabra con ese título en este curso"}};
-      const words={term,origin:String(a.p_origin||"").trim(),definition:String(a.p_definition||"").trim(),story:String(a.p_story||"").trim()};
+      const words={term,origin:String(a.p_origin||"").trim(),definition:String(a.p_definition||"").trim(),story:String(a.p_story||"").trim(),photo_data:a.p_photo_data??null};
       if(a.p_action==="create"){
         generatedWords++;
         const id=q.course+"-manual-"+generatedWords,wordId="word-manual-"+generatedWords;
@@ -188,6 +188,14 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#tab-pending:visible").count(),0,"Student must not see unpublished section");
       assert.equal(await student.locator("#teacher-projection-open:visible").count(),0,"Student must not see projection");
       assert.equal(await student.locator("#cards .entry-preview").count(),2,"Only two explained fixtures visible");
+      // Seed real, browser-encoded JPEGs for both published and pending words.
+      const seedPhoto=await teacher.evaluate(()=>{
+        const c=document.createElement("canvas");c.width=80;c.height=60;
+        const ctx=c.getContext("2d");ctx.fillStyle="#764833";ctx.fillRect(0,0,c.width,c.height);
+        return c.toDataURL("image/jpeg",0.8);
+      });
+      for(const row of db.state.byCourse.get(site.course))
+        if(!row.explained || row.id.endsWith("-latest")) row.words.photo_data=seedPhoto;
       await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
@@ -203,6 +211,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         }));
         throw new Error("Projection failed to render latest: "+JSON.stringify({debug,errors}));
       }
+      await teacher.locator("#projection-word .word-photo").waitFor();
+      assert.ok(await teacher.locator("#projection-word .word-photo").evaluate(img=>img.complete&&img.naturalWidth>0));
       assert.equal(await teacher.locator("#projection-pagination").count(),0,"Original projection has no pagination");
       assert.equal(await teacher.locator("#projection-prev").count(),0,"Original projection has no slide controls");
       const projectionStyle=await teacher.evaluate(()=>{
@@ -228,6 +238,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await teacher.locator("#projection-history-next").isDisabled(),true);
       await teacher.locator("#projection-history-prev").click();
       assert.ok((await teacher.locator("#projection-word .word-card").innerText()).includes("Antigua"));
+      assert.equal(await teacher.locator("#projection-word .word-photo").count(),0,"No empty image on unillustrated history card");
       assert.equal((await teacher.locator("#projection-history-count").textContent()).trim(),"1 / 2");
       assert.equal(await teacher.locator("#projection-history-prev").isDisabled(),true);
       assert.equal(await teacher.locator("#projection-history-next").isDisabled(),false);
@@ -277,6 +288,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacher.locator("#projection-word .pending-card.is-revealed").waitFor({timeout:15000});
       const revealed=await teacher.locator("#projection-word .pending-card").getAttribute("data-pending-id");
       const revealedCard=teacher.locator("#projection-word .pending-face-back");
+      assert.equal(await teacher.locator("#projection-word .pending-face-front .word-photo").count(),0,"Never expose the photo on the hidden front");
+      await revealedCard.locator(".word-photo").waitFor({state:"attached"});
       assert.ok((await revealedCard.innerText()).includes("Una explicación extensa"),"Long explanation stays intact after revealing");
       assert.equal(await teacher.locator("#projection-zoom-value").textContent(),"110 %","Zoom persists after revealing");
       const backTextSize=await revealedCard.locator(".entry-text").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
@@ -311,6 +324,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       const term=db.state.byCourse.get(site.course).find(x=>x.id===revealed).words.term;
       await student.locator("#cards .entry-preview").filter({hasText:term}).click();
       await student.locator("#entry-dialog .stars button").first().waitFor();
+      assert.equal(await student.locator("#entry-dialog .word-photo").count(),1,"Published image visible to student");
       await student.locator("#entry-dialog .stars button[data-rating='5']").click();
       await student.locator("#notice").filter({hasText:"Tu valoración se ha guardado"}).waitFor({timeout:10000});
       assert.equal(db.votes.get(revealed),5);
@@ -344,6 +358,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacher.locator("#teacher-word-origin").fill("Del latín <script>alert(1)</script>");
       await teacher.locator("#teacher-word-definition").fill("Primera definición de la palabra.");
       await teacher.locator("#teacher-word-story").fill("Curiosidad de la ficha nueva.");
+      const photoInput=teacher.locator("#teacher-word-photo");
+      const jpegBuffer=Buffer.from(seedPhoto.split(",")[1],"base64");
+      await photoInput.setInputFiles({name:"ilustracion.jpg",mimeType:"image/jpeg",buffer:jpegBuffer});
+      await teacher.locator("#teacher-word-preview-card .word-photo").waitFor();
+      assert.equal(await teacher.locator("#teacher-word-photo-status").textContent(),"Fotografía preparada");
+      assert.ok(await teacher.locator("#teacher-word-preview-card .word-photo").evaluate(img=>img.getBoundingClientRect().width<=img.closest("article").getBoundingClientRect().width));
       assert.ok((await teacher.locator("#teacher-word-preview-card").innerText()).includes("Primera definición"));
       assert.equal(await teacher.locator("#teacher-word-preview-card script").count(),0,"Preview escapes injected markup");
       assert.equal(await teacher.locator("#teacher-word-preview-card .entry-label").count(),3,"Preview follows existing card structure");
@@ -379,20 +399,26 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       const created=db.state.byCourse.get(site.course).find(row=>row.words.term===newTerm);
       assert.ok(created && !created.explained && created.explained_at===null,"New words are unpublished");
       const createdId=created.id;
+      assert.match(created.words.photo_data,/^data:image\/jpeg;base64,/,"Photo persists in storage");
       assert.equal(created.words.definition,"<u>Primera</u> definición de la palabra.","Formatting persists in storage");
       await teacher.locator('#admin-list [data-edit-course-word="'+createdId+'"]').click();
       assert.equal(await definition.inputValue(),created.words.definition,"Reopening restores formatting");
+      assert.equal(await teacher.locator("#teacher-word-preview-card .word-photo").count(),1,"Editing restores photo");
       assert.equal(await teacher.locator("#teacher-word-preview-card u").filter({hasText:"Primera"}).count(),1);
 
       await student.evaluate(()=>window.__emitWordUpdate());
       await student.waitForFunction(()=>document.querySelectorAll("#cards .entry-preview").length===2,{timeout:10000});
       assert.equal(await student.locator("#cards").filter({hasText:newTerm}).count(),0,"Students must not see pending words");
 
+      // Remove the image when editing; verify it is not silently retained.
+      await teacher.locator("#teacher-word-photo-remove").click();
+      assert.equal(await teacher.locator("#teacher-word-preview-card .word-photo").count(),0);
       // Edits preserve the unique course-word identity and do not open voting.
       await teacher.locator("#teacher-word-definition").fill("Significado editado desde el profesor.");
       await teacher.locator("#teacher-word-save").click();
       await teacher.locator("#teacher-word-message").filter({hasText:"Cambios guardados"}).waitFor({timeout:10000});
       assert.equal(db.state.byCourse.get(site.course).find(row=>row.id===createdId).words.definition,"Significado editado desde el profesor.");
+      assert.equal(db.state.byCourse.get(site.course).find(row=>row.id===createdId).words.photo_data,null,"Removal persists");
       assert.equal(db.state.byCourse.get(site.course).filter(row=>row.id===createdId).length,1,"Editing never duplicates an ID");
 
       // Duplicates are rejected in the database; the existing record survives.

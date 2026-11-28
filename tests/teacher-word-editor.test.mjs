@@ -48,13 +48,37 @@ for(const name of ["index.html","4eso/index.html"]){
     assert.match(page,/function explanationMarkup\(word,showStatus=true\)/);
     assert.match(page,/explanationMarkup\(\{\s*\.\.\.values,term:values.term\|\|/);
     assert.match(page,/\},false\)/);
-    assert.match(page,/client\.rpc\("manage_teacher_word",\{/);
+    assert.match(page,/client\.rpc\("manage_teacher_word_photo",\{/);
     assert.match(page,/p_course_word_id:courseWordId/);
-    assert.match(page,/if\(!isTeacher \|\| !currentUser \|\| teacherWordSaving\) return/);
+    assert.match(page,/if\(!isTeacher \|\| !currentUser \|\| teacherWordSaving \|\| photoLoading\) return/);
     assert.match(page,/data-edit-course-word/);
-    assert.match(page,/\.select\("id,explained,words\(term,origin,definition,story\)"\)/);
+    assert.match(page,/\.select\("id,explained,words\(term,origin,definition,story,photo_data\)"\)/);
     assert.doesNotMatch(page,/client\.from\("words"\)\.insert\(/);
     assert.doesNotMatch(page,/client\.from\("words"\)\.update\(/);
     assert.match(page,/adminWordRows\.clear\(\)/);
+  });
+}
+
+const photoSql=read("database/teacher_word_photo.sql");
+test("Photo migration is bounded and uses authenticated teacher-only atomic RPC",()=>{
+  assert.match(photoSql,/ADD COLUMN IF NOT EXISTS photo_data text/);
+  assert.match(photoSql,/char_length\(p_photo_data\) > 160000/);
+  assert.match(photoSql,/FROM public\.teacher_admins/);
+  assert.match(photoSql,/v_result := public\.manage_teacher_word\(/);
+  assert.match(photoSql,/UPDATE public\.words SET photo_data = p_photo_data/);
+  assert.match(photoSql,/FROM PUBLIC, anon/);
+  assert.match(photoSql,/TO authenticated/);
+  assert.doesNotMatch(photoSql,/GRANT (?:INSERT|UPDATE|DELETE) ON public\./i);
+});
+for(const name of ["index.html","4eso/index.html"]){
+  test(name+": photo is optional, compressed and excluded from unrevealed front",()=>{
+    const page=read(name);
+    assert.match(page,/id="teacher-word-photo" type="file" accept="image\/\*"/);
+    assert.match(page,/PHOTO_MAX_DATA_LENGTH=160000/);
+    assert.match(page,/canvas\.toDataURL\("image\/jpeg",quality\)/);
+    assert.match(page,/p_photo_data:values\.photo_data/);
+    assert.match(page,/wordPhotoMarkup\(word\)\+/);
+    assert.match(page,/wordPhotoMarkup\(e\)\+/);
+    assert.doesNotMatch(page.slice(page.indexOf("function pendingCardMarkup"),page.indexOf("function renderPendingWords")),/wordPhotoMarkup/);
   });
 }

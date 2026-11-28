@@ -209,6 +209,10 @@
     .teacher-word-form input,.teacher-word-form textarea{width:100%;min-width:0;font:inherit;font-size:16px;color:var(--ink);background:var(--paper2);border:1px solid var(--line);border-radius:4px;padding:10px 12px}
     .teacher-word-form textarea{min-height:88px;resize:vertical;line-height:1.5}
     .teacher-word-field{display:grid;gap:5px;min-width:0}
+    .word-photo{display:block;width:auto;max-width:100%;height:auto;max-height:280px;object-fit:contain;margin:12px auto;border-radius:6px}
+    #projection-word .word-photo{max-height:min(34vh,340px)}
+    .teacher-word-photo-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .teacher-word-photo-actions button{min-height:44px}
     .teacher-word-format-help{margin:0;color:var(--muted)}
     .teacher-word-format-toolbar{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
     .teacher-word-format-toolbar button{min-width:44px;min-height:44px;padding:6px 10px;font-size:16px;line-height:1.2;flex:none;touch-action:manipulation}
@@ -654,6 +658,11 @@
           <div class="teacher-word-field"><label for="teacher-word-story">Más información</label>
             <textarea id="teacher-word-story" name="story" maxlength="12000" placeholder="Historia, curiosidades, ejemplos…"></textarea>
           </div>
+          <div class="teacher-word-field">
+            <label for="teacher-word-photo">Fotografía (opcional)</label>
+            <input id="teacher-word-photo" type="file" accept="image/*" aria-describedby="teacher-word-photo-status">
+            <div class="teacher-word-photo-actions"><button id="teacher-word-photo-remove" class="secondary" type="button" disabled>Eliminar fotografía</button><span id="teacher-word-photo-status" class="small" role="status" aria-live="polite">Sin fotografía</span></div>
+          </div>
           <div class="teacher-word-actions">
             <button id="teacher-word-save" type="submit" class="primary">Guardar como pendiente</button>
             <button id="teacher-word-new" type="button" class="secondary">Nueva ficha</button>
@@ -773,12 +782,87 @@
     $("projection-zoom-in").disabled=next===PROJECTION_ZOOM_MAX;
   }
 
+  // Store a bounded JPEG, never arbitrary URLs or HTML. A generation token
+  // prevents an old asynchronous file read from changing another ficha.
+  const PHOTO_MAX_DATA_LENGTH=160000;
+  let teacherPhoto=null, photoGeneration=0, photoLoading=false;
+  function validWordPhoto(value) {
+    return typeof value==="string" && value.length<=PHOTO_MAX_DATA_LENGTH &&
+      /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(value);
+  }
+  function wordPhotoMarkup(word) {
+    return validWordPhoto(word.photo_data)
+      ? '<img class="word-photo" src="'+escapeHtml(word.photo_data)+'" alt="Ilustración de la palabra" decoding="async">' : "";
+  }
+  function updatePhotoControls(status) {
+    $("teacher-word-photo-status").textContent=status || (teacherPhoto?"Fotografía preparada":"Sin fotografía");
+    $("teacher-word-photo-remove").disabled=teacherWordSaving || (!teacherPhoto && !photoLoading);
+    $("teacher-word-photo").disabled=teacherWordSaving;
+    $("teacher-word-save").disabled=teacherWordSaving || photoLoading;
+  }
+  function setTeacherPhoto(value=null) {
+    photoGeneration++;
+    photoLoading=false;
+    teacherPhoto=validWordPhoto(value)?value:null;
+    $("teacher-word-photo").value="";
+    updatePhotoControls();
+  }
+  async function prepareWordPhoto(file) {
+    if(!file || !isTeacher || teacherWordSaving) return;
+    const generation=++photoGeneration;
+    photoLoading=true;
+    updatePhotoControls("Preparando fotografía…");
+    let url;
+    try {
+      if(file.size>20*1024*1024 || (file.type && !file.type.startsWith("image/")))
+        throw new Error("Selecciona una imagen de hasta 20 MB.");
+      url=URL.createObjectURL(file);
+      const img=new Image();
+      await new Promise((resolve,reject)=>{
+        img.onload=resolve;
+        img.onerror=()=>reject(new Error("No se puede abrir esta imagen. Prueba con JPEG o PNG."));
+        img.src=url;
+      });
+      const canvas=document.createElement("canvas");
+      const context=canvas.getContext("2d");
+      if(!context || !img.naturalWidth || !img.naturalHeight) throw new Error("No se puede preparar la fotografía.");
+      let size=Math.max(160,Math.min(1200,Math.max(img.naturalWidth,img.naturalHeight))), result=null;
+      while(size>=160 && !result) {
+        const scale=Math.min(1,size/Math.max(img.naturalWidth,img.naturalHeight));
+        canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+        canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+        context.fillStyle="#fff";
+        context.fillRect(0,0,canvas.width,canvas.height);
+        context.drawImage(img,0,0,canvas.width,canvas.height);
+        for(const quality of [0.86,0.72,0.58,0.44]) {
+          const candidate=canvas.toDataURL("image/jpeg",quality);
+          if(validWordPhoto(candidate)) {result=candidate;break;}
+        }
+        size=Math.floor(size*0.75);
+      }
+      if(!result) throw new Error("No se ha podido comprimir la imagen. Prueba con otra fotografía.");
+      if(generation!==photoGeneration || !isTeacher) return;
+      teacherPhoto=result;
+      photoLoading=false;
+      updatePhotoControls();
+      renderTeacherWordPreview();
+    } catch(error) {
+      if(generation!==photoGeneration || !isTeacher) return;
+      photoLoading=false;
+      updatePhotoControls(error.message||"No se ha podido preparar la fotografía.");
+    } finally {
+      if(url) URL.revokeObjectURL(url);
+      if(generation===photoGeneration) $("teacher-word-photo").value="";
+    }
+  }
+
   function explanationMarkup(word,showStatus=true) {
     return '<h3>'+formatText(word.term)+'</h3>'+
       (word.origin?'<div class="entry-label">Origen</div><p class="entry-text">'+formatText(word.origin)+'</p>':'')+
       (word.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(word.definition)+'</p>':'')+
       (word.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(word.story)+'</p>':'')+
       (!(word.origin||word.definition||word.story)?'<p class="small">Todavía no hay información adicional para esta palabra.</p>':'')+
+      wordPhotoMarkup(word)+
       (showStatus?'<p class="small">✓ Explicada · Votación desbloqueada</p>':'');
   }
 
@@ -830,7 +914,7 @@
   async function fetchPendingCandidates() {
     if(!isTeacher || !currentUser) throw new Error("Se requiere sesión de profesor.");
     const {data,error}=await client.from("course_words")
-      .select("id,explained,words(term,origin,definition,story)")
+      .select("id,explained,words(term,origin,definition,story,photo_data)")
       .eq("course_id",SITE_COURSE_ID).eq("explained",false);
     if(error) throw error;
     return (data||[]).filter(row=>row.words && row.explained===false)
@@ -881,7 +965,7 @@
   async function fetchProjectionHistoryBatch(generation) {
     const start=projectionHistory.length;
     const {data,error,count}=await client.from("course_words")
-      .select("id,explained,explained_at,words(term,origin,definition,story)",{count:"exact"})
+      .select("id,explained,explained_at,words(term,origin,definition,story,photo_data)",{count:"exact"})
       .eq("course_id",SITE_COURSE_ID).eq("explained",true)
       .order("explained_at",{ascending:false,nullsFirst:false})
       .order("id",{ascending:true})
@@ -1330,6 +1414,8 @@
     $("proposal-submit").addEventListener("click", submitProposal);
     setupTeacherWordFormatting();
     $("teacher-word-form").addEventListener("input",renderTeacherWordPreview);
+    $("teacher-word-photo").addEventListener("change",event=>void prepareWordPhoto(event.target.files[0]));
+    $("teacher-word-photo-remove").addEventListener("click",()=>{if(!teacherWordSaving){setTeacherPhoto();renderTeacherWordPreview();}});
     $("teacher-word-form").addEventListener("submit",event=>void saveTeacherWord(event));
     $("teacher-word-new").addEventListener("click",resetTeacherWordForm);
     renderTeacherWordPreview();
@@ -1392,7 +1478,7 @@
   async function loadEntries() {
     $("cards").innerHTML='<div class="empty">Cargando las fichas…</div>';
     const {data,error}=await client.from("course_words")
-      .select("id,course_id,words(id,term,origin,definition,story)")
+      .select("id,course_id,words(id,term,origin,definition,story,photo_data)")
       .eq("course_id",selectedCourse).eq("explained",true);
     if(error) { $("cards").innerHTML='<div class="empty">No se han podido cargar las fichas.</div>'; return; }
     entries=(data||[]).filter(row=>row.words).map(row=>({...row.words,...row})).sort((a,b)=>a.term.localeCompare(b.term,"es"));
@@ -1478,6 +1564,7 @@
       adminWordRows.clear();
       editingTeacherCourseWordId=null;
       $("teacher-word-form").reset();
+      setTeacherPhoto();
       $("teacher-word-form-title").textContent="Nueva palabra";
       $("teacher-word-save").textContent="Guardar como pendiente";
       $("teacher-word-message").textContent="";
@@ -1534,7 +1621,8 @@
       term:$("teacher-word-term").value.trim(),
       origin:$("teacher-word-origin").value.trim(),
       definition:$("teacher-word-definition").value.trim(),
-      story:$("teacher-word-story").value.trim()
+      story:$("teacher-word-story").value.trim(),
+      photo_data:teacherPhoto
     };
   }
 
@@ -1549,6 +1637,7 @@
     if(teacherWordSaving) return;
     editingTeacherCourseWordId=null;
     $("teacher-word-form").reset();
+    setTeacherPhoto();
     $("teacher-word-form-title").textContent="Nueva palabra";
     $("teacher-word-save").textContent="Guardar como pendiente";
     $("teacher-word-message").textContent="";
@@ -1560,6 +1649,7 @@
     const row=adminWordRows.get(courseWordId);
     if(!row?.words) return;
     editingTeacherCourseWordId=courseWordId;
+    setTeacherPhoto(row.words.photo_data);
     for(const field of ["term","origin","definition","story"])
       $("teacher-word-"+field).value=row.words[field]||"";
     $("teacher-word-form-title").textContent="Editar palabra";
@@ -1575,7 +1665,7 @@
 
   async function saveTeacherWord(event) {
     event.preventDefault();
-    if(!isTeacher || !currentUser || teacherWordSaving) return;
+    if(!isTeacher || !currentUser || teacherWordSaving || photoLoading) return;
     const values=teacherWordFormValues();
     const message=$("teacher-word-message"),button=$("teacher-word-save");
     if(!values.term || values.term.length>160 ||
@@ -1587,14 +1677,15 @@
     const action=editingTeacherCourseWordId?"update":"create";
     const courseWordId=editingTeacherCourseWordId,courseId=selectedCourse;
     teacherWordSaving=true;
+    updatePhotoControls();
     button.disabled=true;
     $("teacher-word-new").disabled=true;
     message.textContent=action==="create"?"Guardando la palabra…":"Guardando los cambios…";
     try {
-      const {data,error}=await client.rpc("manage_teacher_word",{
+      const {data,error}=await client.rpc("manage_teacher_word_photo",{
         p_action:action,p_course_id:courseId,p_course_word_id:courseWordId,
         p_term:values.term,p_origin:values.origin,
-        p_definition:values.definition,p_story:values.story
+        p_definition:values.definition,p_story:values.story,p_photo_data:values.photo_data
       });
       if(error) throw error;
       if(!data?.course_word_id) throw new Error("Supabase no ha confirmado la ficha guardada.");
@@ -1614,7 +1705,7 @@
       if(isTeacher) message.textContent=error.message||"No se ha podido guardar la ficha. Comprueba la conexión.";
     } finally {
       teacherWordSaving=false;
-      button.disabled=false;
+      updatePhotoControls();
       $("teacher-word-new").disabled=false;
     }
   }
@@ -1625,7 +1716,7 @@
     adminWordRows.clear();
     $("admin-list").innerHTML='<div class="empty">Cargando palabras…</div>';
     const {data,error}=await client.from("course_words")
-      .select("id,explained,words(term,origin,definition,story)")
+      .select("id,explained,words(term,origin,definition,story,photo_data)")
       .eq("course_id",selectedCourse);
     if(error) { $("admin-list").innerHTML='<div class="empty">No se ha podido cargar la administración.</div>'; return; }
     const rows=(data||[]).filter(r=>r.words).sort((a,b)=>a.words.term.localeCompare(b.words.term,"es"));
@@ -1976,7 +2067,7 @@
     if(reviewRevealed) {
       answer=(e.origin?'<div class="entry-label">Origen</div><p class="entry-text">'+formatText(e.origin)+'</p>':'')+
         (e.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(e.definition)+'</p>':'')+
-        (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'');
+        (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'')+wordPhotoMarkup(e);
     }
     panel.innerHTML='<p class="review-progress">Palabra '+(reviewIndex+1)+' de '+reviewDeck.length+'</p>'+
       '<h3 class="review-word">'+formatTerm(e.term)+'</h3>'+
@@ -2091,6 +2182,7 @@
       (e.origin?'<div class="entry-label">Origen</div><p class="entry-text">'+formatText(e.origin)+'</p>':'')+
       (e.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(e.definition)+'</p>':'')+
       (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'')+
+      wordPhotoMarkup(e)+
       '<div class="vote-area"><span class="small">'+escapeHtml(score)+'</span>'+
       (ownCourse?'<div class="stars" aria-label="Valorar de una a cinco estrellas">'+[1,2,3,4,5].map(n=>'<button type="button" class="'+(myVotes.get(e.id)>=n?'chosen':'')+'" data-entry="'+escapeHtml(e.id)+'" data-rating="'+n+'" title="'+n+' estrellas" aria-label="'+n+' estrellas">★</button>').join("")+'</div>':
       '<span class="small">'+(student?"Solo puedes votar en tu curso.":"Entra con tu código para votar.")+'</span>')+

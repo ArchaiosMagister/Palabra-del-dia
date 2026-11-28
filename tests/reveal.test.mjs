@@ -76,8 +76,8 @@ test("The two course identifiers and PWA caches remain independent",()=>{
   };
   assert.ok(id(bach) && id(eso));
   assert.notEqual(id(bach),id(eso));
-  assert.ok(read("sw.js").includes("palabra-shell-bach-v5"));
-  assert.ok(read("4eso/sw.js").includes("palabra-shell-4eso-v5"));
+  assert.match(read("sw.js"), /const CACHE = "palabra-shell-bach-v\d+";/);
+  assert.match(read("4eso/sw.js"), /const CACHE = "palabra-shell-4eso-v\d+";/);
 });
 
 test("Supabase migration hides pending explanations and prohibits pending votes",()=>{
