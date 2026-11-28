@@ -168,7 +168,7 @@ for (const {name,file} of sites) {
       }
     };
     const client={from(table){calls.push(["from",table]);return mockQuery;}};
-    const factory=new Function("$","isTeacher","revealInProgress","client","SITE_COURSE_ID","explanationMarkup",code+"return loadLastExplainedForProjection;");
+    const factory=new Function("$","isTeacher","revealInProgress","client","SITE_COURSE_ID","projectionExplanationMarkup",code+"return loadLastExplainedForProjection;");
     await factory($,false,false,client,"COURSE-X",()=>"<p>Explained</p>")();
     assert.equal(calls.length,0,"No teacher, no private queries");
     await factory($,true,false,client,"COURSE-X",()=>"<p>Explained</p>")();
@@ -210,7 +210,7 @@ for (const {name,file} of sites) {
         then(resolve,reject){return Promise.resolve({data:rows.slice(start,end+1),count:rows.length,error:null}).then(resolve,reject);}
       };
     }};
-    const factory=new Function("$","isTeacher","revealInProgress","client","SITE_COURSE_ID","explanationMarkup",
+    const factory=new Function("$","isTeacher","revealInProgress","client","SITE_COURSE_ID","projectionExplanationMarkup",
       code+"return {load:loadLastExplainedForProjection,move:moveProjectionHistory};");
     const nav=factory(key=>nodes[key],true,false,client,"COURSE-X",word=>"<h3>"+word.term+"</h3>");
     await nav.load();
@@ -242,7 +242,7 @@ for (const {name,file} of sites) {
     const code=section(html,"async function revealRandomPendingWord()","async function updateWordPublication(");
     assert.ok(!code.includes("data-present-id"),"No manual selection in projection");
     assert.ok(code.includes("revealInProgress=true"),"Lock immediately");
-    assert.ok(code.indexOf("await updateWordPublication(word.id,true)")<code.indexOf("back.innerHTML=explanationMarkup(word)"),"Never show explanation before publishing");
+    assert.ok(code.indexOf("await updateWordPublication(word.id,true)")<code.indexOf("back.innerHTML=projectionExplanationMarkup(word)"),"Never show explanation before publishing");
 
     const calls=[];
     const nodes={
@@ -261,7 +261,7 @@ for (const {name,file} of sites) {
     const dependencies=[
       "$","isTeacher","currentUser","revealInProgress","pendingWords",
       "fetchPendingCandidates","randomPendingIndex","pendingCardMarkup",
-      "updateWordPublication","explanationMarkup","document","window",
+      "updateWordPublication","projectionExplanationMarkup","document","window",
       "requestAnimationFrame","syncPublicationChange","loadPendingWords","updateProjectionControls","fitProjectionCard",
       "updateProjectionHistoryControls","projectionHistoryNeedsRefresh","projectionHistoryIndex"
     ];
@@ -298,5 +298,23 @@ for (const {name,file} of sites) {
     assert.match(html,/if\(\$\("presentation-dialog"\)\.open\) \$\("presentation-dialog"\)\.close\(\)/);
     assert.ok(!html.includes('data-present-id'),"Presentation no longer manually selects pending words");
     assert.ok(html.includes('client.channel("publication-"+SITE_COURSE_ID)'),"Course-scoped realtime subscription");
+  });
+}
+
+for(const name of ["index.html","4eso/index.html"]){
+  test(name+": optional projection photo uses a closed disclosure after explanation",()=>{
+    const html=read(name);
+    const start=html.indexOf("function projectionExplanationMarkup(");
+    const end=html.indexOf("function pendingCardMarkup(",start);
+    const render=new Function("wordPhotoMarkup","explanationMarkup",html.slice(start,end)+"return projectionExplanationMarkup;")(
+      word=>word.photo_data?"<img>":"",
+      word=>{assert.equal(word.photo_data,null);return "<p>Explanation and status</p>";}
+    );
+    assert.equal(render({photo_data:null}),"<p>Explanation and status</p>");
+    const withPhoto=render({photo_data:"image"});
+    assert.match(withPhoto,/^<p>Explanation and status<\/p><details class="projection-photo"><summary>/);
+    assert.match(withPhoto,/Mostrar fotografía/);
+    assert.match(withPhoto,/Ocultar fotografía/);
+    assert.match(withPhoto,/<img>/);
   });
 }
