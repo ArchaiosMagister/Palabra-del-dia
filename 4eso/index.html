@@ -1182,9 +1182,9 @@
       toolbar.setAttribute("role","group");
       toolbar.setAttribute("aria-label","Formato: "+input.previousElementSibling.textContent);
       input.before(toolbar);
-      let selection=null;
+      let selection=null,pressedSelection=null;
       const capture=()=>{selection={start:input.selectionStart,end:input.selectionEnd,value:input.value};};
-      for(const type of ["select","input","keyup","pointerup","blur"]) input.addEventListener(type,capture);
+      for(const type of ["focus","select","input","keyup","pointerup","blur"]) input.addEventListener(type,capture);
       document.addEventListener("selectionchange",()=>{if(document.activeElement===input) capture();});
       for(const [format,label,description] of controls) {
         const button=document.createElement("button");
@@ -1193,10 +1193,13 @@
         button.textContent=label;button.title=description;button.setAttribute("aria-label",description);
         button.addEventListener("pointerdown",event=>{
           if(document.activeElement===input) capture();
+          pressedSelection=selection?.value===input.value?{...selection}:null;
           if(event.pointerType==="mouse") event.preventDefault();
         });
         button.addEventListener("click",()=>{
-          const saved=selection?.value===input.value?selection:null;
+          const snapshot=pressedSelection||selection;
+          pressedSelection=null;
+          const saved=snapshot?.value===input.value?snapshot:null;
           const result=changeTeacherWordFormat(input.value,saved?.start??input.selectionStart,
             saved?.end??input.selectionEnd,format);
           if(!result) {
