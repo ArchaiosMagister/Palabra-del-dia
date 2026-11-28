@@ -347,11 +347,43 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.ok((await teacher.locator("#teacher-word-preview-card").innerText()).includes("Primera definición"));
       assert.equal(await teacher.locator("#teacher-word-preview-card script").count(),0,"Preview escapes injected markup");
       assert.equal(await teacher.locator("#teacher-word-preview-card .entry-label").count(),3,"Preview follows existing card structure");
+      // Native selection + toolbar: desktop and phone viewport, both engines.
+      const definition=teacher.locator("#teacher-word-definition");
+      const formatButton=key=>teacher.locator(".teacher-word-field").filter({has:definition}).locator('[data-format="'+key+'"]');
+      await definition.evaluate(input=>{input.focus();input.setSelectionRange(0,7);});
+      await formatButton("b").click();
+      assert.equal(await definition.inputValue(),"<b>Primera</b> definición de la palabra.");
+      assert.equal(await teacher.locator("#teacher-word-preview-card strong").filter({hasText:"Primera"}).count(),1);
+      await formatButton("i").click();
+      assert.equal(await teacher.locator("#teacher-word-preview-card strong em").filter({hasText:"Primera"}).count(),1);
+      await formatButton("clear").click();
+      assert.equal(await definition.inputValue(),"Primera definición de la palabra.");
+      await teacher.setViewportSize({width:390,height:844});
+      await definition.evaluate(input=>{input.focus();input.setSelectionRange(0,7);});
+      await formatButton("u").click();
+      assert.equal(await teacher.locator("#teacher-word-preview-card u").filter({hasText:"Primera"}).count(),1);
+      assert.ok(await formatButton("u").evaluate(button=>button.getBoundingClientRect().height>=44));
+      const overflow=await teacher.evaluate(()=>{
+        const width=window.innerWidth;
+        return {width,scrollWidth:document.documentElement.scrollWidth,
+          offenders:[...document.querySelectorAll("body *")].filter(el=>{
+            const r=el.getBoundingClientRect();
+            return r.width>0&&r.right>width+1;
+          }).slice(0,15).map(el=>({tag:el.tagName,id:el.id,className:String(el.className),right:el.getBoundingClientRect().right}))};
+      });
+      assert.ok(overflow.scrollWidth<=overflow.width,JSON.stringify(overflow));
+      await teacher.setViewportSize({width:1024,height:768});
+
       await teacher.locator("#teacher-word-save").click();
       await teacher.locator("#teacher-word-message").filter({hasText:"Palabra guardada como pendiente"}).waitFor({timeout:10000});
       const created=db.state.byCourse.get(site.course).find(row=>row.words.term===newTerm);
       assert.ok(created && !created.explained && created.explained_at===null,"New words are unpublished");
       const createdId=created.id;
+      assert.equal(created.words.definition,"<u>Primera</u> definición de la palabra.","Formatting persists in storage");
+      await teacher.locator('#admin-list [data-edit-course-word="'+createdId+'"]').click();
+      assert.equal(await definition.inputValue(),created.words.definition,"Reopening restores formatting");
+      assert.equal(await teacher.locator("#teacher-word-preview-card u").filter({hasText:"Primera"}).count(),1);
+
       await student.evaluate(()=>window.__emitWordUpdate());
       await student.waitForFunction(()=>document.querySelectorAll("#cards .entry-preview").length===2,{timeout:10000});
       assert.equal(await student.locator("#cards").filter({hasText:newTerm}).count(),0,"Students must not see pending words");
@@ -375,12 +407,19 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacher.locator("#admin-list .admin-row").filter({hasText:"Antigua"}).locator("[data-edit-course-word]").click();
       assert.equal(await teacher.locator("#teacher-word-term").inputValue(),"Antigua");
       await teacher.locator("#teacher-word-term").fill("Antigua revisada");
+      await definition.fill("<b>Definición antigua</b> <img src=x onerror=alert(1)>");
+      assert.equal(await teacher.locator("#teacher-word-preview-card img").count(),0);
+
       await teacher.locator("#teacher-word-save").click();
       await teacher.locator("#teacher-word-message").filter({hasText:"Cambios guardados"}).waitFor({timeout:10000});
       assert.equal(prior.id,site.name+"-prior");
       assert.equal(prior.explained_at,priorDate);
       await student.evaluate(()=>window.__emitWordUpdate());
       await student.locator("#cards .entry-preview").filter({hasText:"Antigua revisada"}).waitFor({timeout:10000});
+      await student.locator("#cards .entry-preview").filter({hasText:"Antigua revisada"}).click();
+      assert.equal(await student.locator("#entry-dialog strong").filter({hasText:"Definición antigua"}).count(),1);
+      assert.equal(await student.locator("#entry-dialog img").count(),0,"Stored HTML remains escaped");
+
       assert.equal(db.votes.get(revealed),5,"Word editing never deletes past votes");
       assert.ok(errors.length===0,errors.join("\n"));
       await teacherContext.close();
