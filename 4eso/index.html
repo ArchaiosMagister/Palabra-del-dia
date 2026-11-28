@@ -219,7 +219,16 @@
     .teacher-word-form textarea{min-height:88px;resize:vertical;line-height:1.5}
     .teacher-word-field{display:grid;gap:5px;min-width:0}
     .word-photo{display:block;width:auto;max-width:100%;height:auto;max-height:280px;object-fit:contain;margin:12px auto;border-radius:6px}
-    #projection-word .word-photo{max-height:min(34vh,340px)}
+    #projection-word .word-photo{max-height:min(40dvh,400px);max-width:100%;margin:12px auto 0;object-fit:contain}
+    .presentation-dialog,.projection-word .pending-face-back{scrollbar-gutter:stable}
+    .projection-photo{margin:16px 0 0;border-top:1px solid var(--line);padding-top:8px;min-width:0}
+    .projection-photo>summary{display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;min-height:44px;padding:7px 12px;border:1px solid var(--line);border-radius:6px;color:var(--red);background:var(--paper2);font:600 clamp(14px,1.7vw,18px) "Source Sans 3",sans-serif;cursor:pointer;list-style:none;touch-action:manipulation}
+    .projection-photo>summary::-webkit-details-marker{display:none}
+    .projection-photo>summary:focus-visible{outline:2px solid var(--red);outline-offset:3px}
+    .projection-photo>summary::before{content:"▸";font-size:1.1em}
+    .projection-photo[open]>summary::before{content:"▾"}
+    .projection-photo:not([open]) .photo-hide-label,.projection-photo[open] .photo-show-label{display:none}
+    .projection-photo-body{min-width:0;padding-bottom:6px}
     .teacher-word-photo-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .teacher-word-photo-actions button{min-height:44px}
     .teacher-word-format-help{margin:0;color:var(--muted)}
@@ -879,6 +888,14 @@
       (showStatus?'<p class="small">✓ Explicada · Votación desbloqueada</p>':'');
   }
 
+  // The optional illustration is last, after all textual content and status.
+  // Native details keeps the control accessible and closed on each new slide.
+  function projectionExplanationMarkup(word) {
+    const photo=wordPhotoMarkup(word);
+    return explanationMarkup({...word,photo_data:null})+
+      (photo?'<details class="projection-photo"><summary><span class="photo-show-label">Mostrar fotografía</span><span class="photo-hide-label">Ocultar fotografía</span></summary><div class="projection-photo-body">'+photo+'</div></details>':'');
+  }
+
   function pendingCardMarkup(word,showActions=true) {
     return '<article class="pending-card" data-pending-id="'+escapeHtml(word.id)+'"><div class="pending-card-inner">'+
       '<div class="pending-face pending-face-front"><span class="pending-label">🔒 Aún no explicada</span>'+
@@ -969,7 +986,7 @@
     const row=projectionHistory[index];
     if(!row?.words || !row.explained) return;
     projectionHistoryIndex=index;
-    $("projection-word").innerHTML='<article class="word-card">'+explanationMarkup(row.words)+'</article>';
+    $("projection-word").innerHTML='<article class="word-card">'+projectionExplanationMarkup(row.words)+'</article>';
     $("projection-heading").textContent=index===0?"Última palabra explicada":"Palabra explicada anteriormente";
     $("presentation-dialog").scrollTop=0;
     updateProjectionHistoryControls();
@@ -1102,7 +1119,7 @@
       await updateWordPublication(word.id,true);
       const back=document.createElement("div");
       back.className="pending-face pending-face-back";
-      back.innerHTML=explanationMarkup(word);
+      back.innerHTML=projectionExplanationMarkup(word);
       card.querySelector(".pending-card-inner").append(back);
       if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         await new Promise(resolve=>setTimeout(resolve,350));
