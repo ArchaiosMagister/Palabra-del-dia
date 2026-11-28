@@ -211,8 +211,26 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         }));
         throw new Error("Projection failed to render latest: "+JSON.stringify({debug,errors}));
       }
-      await teacher.locator("#projection-word .word-photo").waitFor();
-      assert.ok(await teacher.locator("#projection-word .word-photo").evaluate(img=>img.complete&&img.naturalWidth>0));
+      const photoDisclosure=teacher.locator("#projection-word .projection-photo");
+      const projectedPhoto=photoDisclosure.locator(".word-photo");
+      await photoDisclosure.waitFor();
+      assert.equal(await projectedPhoto.isVisible(),false,"Historical photo initially hidden");
+      const readPhotoLayout=()=>teacher.locator("#projection-word .word-card").evaluate(card=>{
+        const r=card.getBoundingClientRect(),text=card.querySelector(".entry-text").getBoundingClientRect();
+        return {width:r.width,left:r.left,textWidth:text.width,textTop:text.top-r.top};
+      });
+      const initialPhotoLayout=await readPhotoLayout();
+      await photoDisclosure.locator("summary").click();
+      await projectedPhoto.waitFor();
+      assert.ok(await projectedPhoto.evaluate(img=>img.complete&&img.naturalWidth>0));
+      assert.equal(await photoDisclosure.locator(".photo-hide-label").isVisible(),true);
+      const openPhotoLayout=await readPhotoLayout();
+      for(const key of Object.keys(initialPhotoLayout))
+        assert.ok(Math.abs(initialPhotoLayout[key]-openPhotoLayout[key])<2,"Opening photo must not move text or change card width: "+key);
+      assert.ok(await projectedPhoto.evaluate(img=>img.getBoundingClientRect().width<=img.closest(".word-card").getBoundingClientRect().width));
+      await photoDisclosure.locator("summary").click();
+      assert.equal(await projectedPhoto.isVisible(),false);
+      assert.equal(await photoDisclosure.locator(".photo-show-label").isVisible(),true);
       assert.equal(await teacher.locator("#projection-pagination").count(),0,"Original projection has no pagination");
       assert.equal(await teacher.locator("#projection-prev").count(),0,"Original projection has no slide controls");
       const projectionStyle=await teacher.evaluate(()=>{
@@ -239,6 +257,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacher.locator("#projection-history-prev").click();
       assert.ok((await teacher.locator("#projection-word .word-card").innerText()).includes("Antigua"));
       assert.equal(await teacher.locator("#projection-word .word-photo").count(),0,"No empty image on unillustrated history card");
+      assert.equal(await teacher.locator("#projection-word .projection-photo").count(),0,"No empty disclosure on unillustrated card");
       assert.equal((await teacher.locator("#projection-history-count").textContent()).trim(),"1 / 2");
       assert.equal(await teacher.locator("#projection-history-prev").isDisabled(),true);
       assert.equal(await teacher.locator("#projection-history-next").isDisabled(),false);
@@ -290,6 +309,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       const revealedCard=teacher.locator("#projection-word .pending-face-back");
       assert.equal(await teacher.locator("#projection-word .pending-face-front .word-photo").count(),0,"Never expose the photo on the hidden front");
       await revealedCard.locator(".word-photo").waitFor({state:"attached"});
+      const revealedDisclosure=revealedCard.locator(".projection-photo");
+      assert.equal(await revealedDisclosure.locator(".word-photo").isVisible(),false,"Newly revealed photo starts hidden");
       assert.ok((await revealedCard.innerText()).includes("Una explicación extensa"),"Long explanation stays intact after revealing");
       assert.equal(await teacher.locator("#projection-zoom-value").textContent(),"110 %","Zoom persists after revealing");
       const backTextSize=await revealedCard.locator(".entry-text").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
@@ -310,6 +331,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       // the former latest one, without losing the zoom or changing publication.
       await teacher.locator("#projection-history-prev").waitFor({state:"visible"});
       await teacher.waitForFunction(()=>!document.querySelector("#projection-history-prev").disabled,{timeout:10000});
+      await revealedDisclosure.locator("summary").click();
+      await revealedDisclosure.locator(".word-photo").waitFor();
+      assert.ok(await revealedDisclosure.locator(".word-photo").evaluate(img=>img.complete&&img.naturalWidth>0));
+      assert.ok(await revealedDisclosure.locator(".word-photo").evaluate(img=>img.getBoundingClientRect().width<=img.closest(".pending-face-back").getBoundingClientRect().width));
+      await revealedDisclosure.locator("summary").click();
+      assert.equal(await revealedDisclosure.locator(".word-photo").isVisible(),false);
       await teacher.locator("#projection-history-prev").click();
       assert.ok((await teacher.locator("#projection-word .word-card").innerText()).includes(expectedLatest));
       assert.equal((await teacher.locator("#projection-history-count").textContent()).trim(),"2 / 3");
@@ -325,6 +352,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await student.locator("#cards .entry-preview").filter({hasText:term}).click();
       await student.locator("#entry-dialog .stars button").first().waitFor();
       assert.equal(await student.locator("#entry-dialog .word-photo").count(),1,"Published image visible to student");
+      assert.equal(await student.locator("#entry-dialog .projection-photo").count(),0,"Public card remains unchanged");
       await student.locator("#entry-dialog .stars button[data-rating='5']").click();
       await student.locator("#notice").filter({hasText:"Tu valoración se ha guardado"}).waitFor({timeout:10000});
       assert.equal(db.votes.get(revealed),5);
