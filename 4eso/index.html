@@ -1439,11 +1439,23 @@
     const part=type=>parts.find(p=>p.type===type).value;
     return part("year")+"-"+part("month")+"-"+part("day");
   }
-  function lectiveForecast(dates,today,pending,rate,reserve,end,excluded){
+  function lectiveMadridMidnight(day){
+    const offset=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Madrid",timeZoneName:"shortOffset"}).formatToParts(new Date(day+"T00:00:00Z")).find(p=>p.type==="timeZoneName").value;
+    const match=/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offset);
+    if(!match)throw new Error("No se ha podido determinar la hora lectiva.");
+    return new Date(day+"T00:00:00"+match[1]+match[2].padStart(2,"0")+":"+(match[3]||"00")).toISOString();
+  }
+  function lectiveForecast(dates,today,pending,rate,reserve,end,excluded,explainedToday=0){
     const days=[...new Set(dates)].sort().filter(d=>d>=today&&(!end||d<=end)&&!excluded.includes(d));
-    const need=days.length*rate, months={};
-    for(const d of days)months[d.slice(0,7)]=(months[d.slice(0,7)]||0)+rate;
-    return {days:days.length,need,missing:Math.max(0,need-pending),reserveMissing:Math.max(0,need+reserve-pending),surplus:Math.max(0,pending-need),firstShort:days[Math.floor(pending/rate)]||null,months};
+    const months={};let need=0,firstShort=null,remainingDays=0;
+    for(const d of days){
+      const target=d===today?Math.max(0,rate-explainedToday):rate;
+      if(!target)continue;
+      remainingDays++;need+=target;
+      if(need>pending&&!firstShort)firstShort=d;
+      months[d.slice(0,7)]=(months[d.slice(0,7)]||0)+target;
+    }
+    return {days:remainingDays,need,missing:Math.max(0,need-pending),reserveMissing:Math.max(0,need+reserve-pending),surplus:Math.max(0,pending-need),firstShort,months};
   }
   const lectiveKey=()=> "lective-prefs-v1:"+currentUser?.id+":"+SITE_COURSE_ID;
   function readLectiveSettings(){
@@ -1470,13 +1482,16 @@
     const current=()=>generation===lectiveGeneration&&isTeacher&&currentUser?.id===user;
     const status=$("lective-status"),metrics=$("lective-metrics");
     try{
-      const [calendar,done,left]=await Promise.all([
+      const today=lectiveToday();
+      const tomorrow=new Date(Date.parse(today+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+      const [calendar,done,left,todayDone]=await Promise.all([
         client.from("teacher_lective_calendars").select("start_date,end_date,generated_at,imported_at,lat1_dates,lat4_dates").eq("teacher_id",user).eq("academic_year",LECTIVE_YEAR).maybeSingle(),
         client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",true),
-        client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",false)
+        client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",false),
+        client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",true).gte("explained_at",lectiveMadridMidnight(today)).lt("explained_at",lectiveMadridMidnight(tomorrow))
       ]);
       if(!current())return;
-      if(done.error||left.error||!Number.isInteger(done.count)||!Number.isInteger(left.count))throw new Error("No se han podido contar las palabras.");
+      if(done.error||left.error||todayDone.error||!Number.isInteger(done.count)||!Number.isInteger(left.count)||!Number.isInteger(todayDone.count))throw new Error("No se han podido contar las palabras.");
       metrics.replaceChildren();$("lective-months").textContent="";
       const metric=(label,value)=>{
         const box=document.createElement("div");box.className="teacher-word-metric";
@@ -1486,10 +1501,10 @@
       metric("Explicadas",done.count);metric("Pendientes",left.count);
       if(calendar.error)throw new Error("No se ha podido acceder al calendario. Comprueba la conexión y la instalación de la base de datos.");
       if(!calendar.data){status.textContent="Importa el calendario de AppNotas para calcular la previsión.";return;}
-      const c=calendar.data,p=readLectiveSettings(),today=lectiveToday();
+      const c=calendar.data,p=readLectiveSettings();
       const dates=LECTIVE_SUBJECT==="lat1"?c.lat1_dates:c.lat4_dates;
-      const result=lectiveForecast(dates,today,left.count,p.rate,p.reserve,p.end,p.excluded);
-      metric("Días restantes (incluido hoy)",result.days);metric("Palabras necesarias",result.need);
+      const result=lectiveForecast(dates,today,left.count,p.rate,p.reserve,p.end,p.excluded,todayDone.count);
+      metric("Explicadas hoy",todayDone.count);metric("Días con palabras por explicar",result.days);metric("Palabras necesarias",result.need);
       metric("Cobertura",result.need?Math.round(left.count/result.need*100)+" %":"Sin clases restantes");
       const old=Date.now()-Date.parse(c.generated_at)>30*86400000;
       status.textContent=(result.missing?"Faltan "+result.missing+" palabras. Primer día sin suficientes palabras: "+result.firstShort+".":"Reserva disponible: "+result.surplus+" palabras.")+
