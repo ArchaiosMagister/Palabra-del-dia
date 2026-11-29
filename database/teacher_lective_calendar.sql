@@ -16,6 +16,6 @@ REVOKE ALL ON public.teacher_lective_calendars FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.teacher_lective_calendars TO authenticated;
 DROP POLICY IF EXISTS own_teacher_calendar ON public.teacher_lective_calendars;
 CREATE POLICY own_teacher_calendar ON public.teacher_lective_calendars FOR ALL TO authenticated
-USING (teacher_id=(SELECT auth.uid()) AND EXISTS(SELECT 1 FROM public.teacher_admins t WHERE t.auth_user_id=(SELECT auth.uid())))
-WITH CHECK (teacher_id=(SELECT auth.uid()) AND EXISTS(SELECT 1 FROM public.teacher_admins t WHERE t.auth_user_id=(SELECT auth.uid())));
+USING (teacher_id=(SELECT auth.uid()) AND coalesce((SELECT (auth.jwt()->>'is_anonymous')::boolean),false)=false AND EXISTS(SELECT 1 FROM public.teacher_admins t WHERE t.auth_user_id=(SELECT auth.uid()))))
+WITH CHECK (teacher_id=(SELECT auth.uid()) AND coalesce((SELECT (auth.jwt()->>'is_anonymous')::boolean),false)=false AND EXISTS(SELECT 1 FROM public.teacher_admins t WHERE t.auth_user_id=(SELECT auth.uid()))));
 COMMIT;
