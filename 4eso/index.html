@@ -661,6 +661,7 @@
       <summary>Previsión lectiva</summary>
       <div class="teacher-fold-content">
         <p class="small">Importa el JSON de AppNotas. Solo se guardan fechas de Latín I y Latín 4.º en tu cuenta de profesor.</p>
+        <p id="lective-import-status" role="status" aria-live="polite"></p>
         <p id="lective-status" role="status" aria-live="polite">Sin calendario importado.</p>
         <div class="teacher-word-metrics" id="lective-metrics" aria-live="polite"></div>
         <label class="small">Archivo del calendario <input id="lective-file" type="file" accept=".json,application/json"></label>
@@ -1468,6 +1469,7 @@
     lectiveGeneration++;
     $("lective-calendar").open=false;
     $("lective-status").textContent="Sin calendario importado.";
+    $("lective-import-status").textContent="";
     $("lective-metrics").replaceChildren();$("lective-months").textContent="";
     $("lective-settings").reset();$("lective-file").value="";
   }
@@ -1485,7 +1487,7 @@
       const today=lectiveToday();
       const tomorrow=new Date(Date.parse(today+"T00:00:00Z")+86400000).toISOString().slice(0,10);
       const [calendar,done,left,todayDone]=await Promise.all([
-        client.from("teacher_lective_calendars").select("start_date,end_date,generated_at,imported_at,lat1_dates,lat4_dates").eq("teacher_id",user).eq("academic_year",LECTIVE_YEAR).maybeSingle(),
+        client.from("teacher_lective_calendars").select("start_date,end_date,generated_at,imported_at,lat1_dates,lat4_dates").eq("academic_year",LECTIVE_YEAR).maybeSingle(),
         client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",true),
         client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",false),
         client.from("course_words").select("id",{count:"exact",head:true}).eq("course_id",SITE_COURSE_ID).eq("explained",true).gte("explained_at",lectiveMadridMidnight(today)).lt("explained_at",lectiveMadridMidnight(tomorrow))
@@ -1518,16 +1520,20 @@
     if(!file||!isTeacher||!currentUser||lectiveBusy)return;
     const user=currentUser.id;
     lectiveBusy=true;$("lective-file").disabled=true;
+    const importStatus=$("lective-import-status");
+    importStatus.textContent="Validando archivo…";
     try{
       if(file.size>100000)throw new Error("Archivo demasiado grande.");
       const c=parseLectiveCalendar(JSON.parse(await file.text()));
       if(!isTeacher||currentUser?.id!==user)return;
-      if(!window.confirm("Curso "+LECTIVE_YEAR+" · Latín I: "+c.dates.lat1.length+" días; Latín 4.º: "+c.dates.lat4.length+" días. ¿Sustituir el calendario de ambas asignaturas?"))return;
-      const {error}=await client.from("teacher_lective_calendars").upsert({teacher_id:user,academic_year:LECTIVE_YEAR,start_date:c.start,end_date:c.end,generated_at:c.generatedAt,lat1_dates:c.dates.lat1,lat4_dates:c.dates.lat4,imported_at:new Date().toISOString()},{onConflict:"teacher_id,academic_year"});
+      if(!window.confirm("Curso "+LECTIVE_YEAR+" · Latín I: "+c.dates.lat1.length+" días; Latín 4.º: "+c.dates.lat4.length+" días. ¿Sustituir el calendario de ambas asignaturas?")){importStatus.textContent="Importación cancelada.";return;}
+      importStatus.textContent="Guardando calendario…";
+      const {error}=await client.from("teacher_lective_calendars").upsert({teacher_id:user,academic_year:LECTIVE_YEAR,start_date:c.start,end_date:c.end,generated_at:c.generatedAt,lat1_dates:c.dates.lat1,lat4_dates:c.dates.lat4,imported_at:new Date().toISOString()},{onConflict:"academic_year"});
       if(!isTeacher||currentUser?.id!==user)return;
-      if(error)throw new Error("No se pudo guardar el calendario.");
+      if(error)throw new Error("No se pudo guardar el calendario"+(error.code?" ("+error.code+")":"")+".");
+      importStatus.textContent="Calendario guardado correctamente para ambas asignaturas.";
       await refreshLective();
-    }catch(e){if(isTeacher&&currentUser?.id===user)$("lective-status").textContent=e.message||"Archivo no válido.";}
+    }catch(e){if(isTeacher&&currentUser?.id===user)importStatus.textContent=e.message||"Archivo no válido.";}
     finally{lectiveBusy=false;$("lective-file").disabled=false;}
   }
   function bindLective(){
