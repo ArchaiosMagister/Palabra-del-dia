@@ -104,6 +104,7 @@ function mockDb(){
     }
     if(q.table==="teacher_lective_calendars"){
       assert.equal(q.role,"teacher","Calendar queries must be teacher-only");
+      assert.ok(!q.filters.some(f=>f.key==="teacher_id"),"Calendar must be readable from another authorized teacher session");
       if(q.upsert){state.calendar={...q.upsert};return {data:null,error:null};}
       return {data:state.calendar,error:null};
     }
@@ -536,6 +537,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         teacher.once("dialog",async dialog=>{assert.match(dialog.message(),/Latín I: 3 días; Latín 4.º: 2 días/);await dialog.accept();});
         await teacher.locator("#lective-file").setInputFiles({name:"calendario-palabra-del-dia-2026-2027.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
         await teacher.locator("#lective-status").filter({hasText:"Importado:"}).waitFor();
+        await teacher.locator("#lective-import-status").filter({hasText:"Calendario guardado correctamente"}).waitFor();
         assert.deepEqual(db.state.calendar.lat1_dates,fixture.dates.lat1);
         assert.deepEqual(db.state.calendar.lat4_dates,fixture.dates.lat4);
       }else await teacher.locator("#lective-status").filter({hasText:"Importado:"}).waitFor();
@@ -547,7 +549,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacher.locator("#lective-settings button[type=submit]").click();
       await teacher.waitForFunction(n=>[...document.querySelectorAll("#lective-metrics .teacher-word-metric")].some(x=>x.querySelector("span").textContent==="Palabras necesarias"&&x.querySelector("strong").textContent===String(n)),(expectedDays-1)*2);
       await teacher.locator("#lective-file").setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from('{"format":"wrong"}')});
-      await teacher.locator("#lective-status").filter({hasText:"Calendario incompatible"}).waitFor();
+      await teacher.locator("#lective-import-status").filter({hasText:"Calendario incompatible"}).waitFor();
       assert.equal(db.state.calendar.lat1_dates.length,3,"Invalid import must not overwrite the stored calendar");
       assert.ok(errors.length===0,errors.join("\n"));
       await teacherContext.close();
