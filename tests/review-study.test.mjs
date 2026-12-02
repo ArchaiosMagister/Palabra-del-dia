@@ -27,3 +27,17 @@ for(const site of ["index.html","4eso/index.html"]){
     assert.deepEqual([...parse(JSON.stringify([["a",row],["b",{level:-1}],["c",null]]))],[["a",row]]);
   });
 }
+
+for(const site of ["index.html","4eso/index.html"]){
+  const html=fs.readFileSync(path.join(root,site),"utf8");
+  const source=html.slice(html.indexOf("function parseReviewMemory("),html.indexOf("function loadReviewMemory("));
+  const strict=new Function(source+"return readReviewMemoryStrict;")();
+  test(site+": corrupt study storage is detected before replacement",()=>{
+    assert.equal(strict(null).size,0);
+    assert.throws(()=>strict("invalid"));
+    assert.throws(()=>strict('[["x",null]]'));
+    const record={due:100,updated:10,level:0,rating:0};
+    assert.deepEqual([...strict(JSON.stringify([["x",record]]))],[["x",record]]);
+    assert.throws(()=>strict(JSON.stringify([["x",record],["x",record]])));
+  });
+}

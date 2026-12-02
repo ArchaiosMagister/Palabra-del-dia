@@ -1021,17 +1021,20 @@
       : '<div class="empty">Todas las palabras de este curso están explicadas.</div>';
   }
 
+  let pendingLoadGeneration=0;
   async function loadPendingWords() {
-    if(!isTeacher || revealInProgress) return;
+    if(!isTeacher || !currentUser || revealInProgress) return;
+    const generation=++pendingLoadGeneration,user=currentUser.id;
+    const valid=()=>isTeacher&&currentUser?.id===user&&generation===pendingLoadGeneration&&!revealInProgress;
     try {
       const rows=await fetchPendingCandidates();
-      if(!isTeacher || revealInProgress) return;
+      if(!valid()) return;
       pendingWords=rows;
       renderPendingWords();
       renderDrawEditor();
       updateProjectionControls();
     } catch(error) {
-      if(!isTeacher) return;
+      if(!valid()) return;
       pendingWords=[];
       $("pending-list").innerHTML='<div class="empty">No se han podido cargar las palabras pendientes.</div>';
       if($("presentation-dialog").open) {
@@ -2076,25 +2079,46 @@
       (related.length?'<div class="entry-label">Palabras emparentadas</div><div class="teacher-word-actions">'+related.map(word=>'<button type="button" class="secondary" data-related-entry="'+escapeHtml(word.id)+'">'+formatTerm(word.term)+'</button>').join("")+'</div>':'');
   }
 
+  let dictionaryLoadGeneration=0,dictionaryReadState="idle";
   async function loadEntries() {
+    const generation=++dictionaryLoadGeneration,course=selectedCourse,user=currentUser?.id,studentId=student?.id,teacher=isTeacher;
+    const valid=()=>generation===dictionaryLoadGeneration&&course===selectedCourse&&user===currentUser?.id&&studentId===student?.id&&teacher===isTeacher;
+    dictionaryReadState="loading";
     $("cards").innerHTML='<div class="empty">Cargando las fichas…</div>';
-    const {data,error}=await client.from("course_words")
-      .select("id,course_id,explained_at,words(id,term,origin,definition,story,photo_data)")
-      .eq("course_id",selectedCourse).eq("explained",true);
-    if(error) { $("cards").innerHTML='<div class="empty">No se han podido cargar las fichas.</div>'; return; }
-    entries=(data||[]).filter(row=>row.words).map(row=>({...row.words,...row})).sort((a,b)=>a.term.localeCompare(b.term,"es"));
-    if($("entry-dialog").open && !entries.some(e=>e.id===$("entry-dialog").dataset.wordId)) $("entry-dialog").close();
-    myVotes = new Map();
-    if (student) {
-      const {data: ownVotes, error: votesError} = await client.from("votes")
-        .select("course_word_id,rating").eq("student_id", student.id);
-      if (!votesError) (ownVotes || []).forEach(v => myVotes.set(v.course_word_id, Number(v.rating)));
-    }
-    $("course-select").value=selectedCourse;
-    $("course-caption").textContent="Curso académico "+selectedCourseName()+".";
-    await loadWordMetadata();
-    renderEntries();
-    renderPersonalRanking();
+    const fail=()=>{
+      if(!valid())return false;
+      dictionaryReadState="error";
+      entries=[];myVotes=new Map();
+      if($("entry-dialog").open)$("entry-dialog").close();
+      if(reviewDeck.length)stopReview();
+      renderEntries();renderPersonalRanking();
+      return false;
+    };
+    try{
+      const {data,error}=await client.from("course_words")
+        .select("id,course_id,explained_at,words(id,term,origin,definition,story,photo_data)")
+        .eq("course_id",course).eq("explained",true);
+      if(!valid())return false;
+      if(error||!Array.isArray(data))return fail();
+      const nextEntries=data.filter(row=>row.words).map(row=>({...row.words,...row})).sort((a,b)=>a.term.localeCompare(b.term,"es"));
+      const nextVotes=new Map();
+      if(studentId){
+        const {data:ownVotes,error:votesError}=await client.from("votes")
+          .select("course_word_id,rating").eq("student_id",studentId);
+        if(!valid())return false;
+        if(!votesError)(ownVotes||[]).forEach(v=>nextVotes.set(v.course_word_id,Number(v.rating)));
+      }
+      entries=nextEntries;myVotes=nextVotes;
+      if($("entry-dialog").open && !entries.some(e=>e.id===$("entry-dialog").dataset.wordId)) $("entry-dialog").close();
+      if(reviewDeck.some(w=>!entries.some(e=>e.id===w.id)))stopReview();
+      $("course-select").value=course;
+      $("course-caption").textContent="Curso académico "+selectedCourseName()+".";
+      dictionaryReadState="ready";
+      await loadWordMetadata();
+      if(!valid())return false;
+      renderEntries();renderPersonalRanking();
+      return true;
+    }catch(error){console.warn("No se pudieron consultar las fichas:",error);return fail();}
   }
 
   async function checkStudentLink() {
@@ -2118,14 +2142,20 @@
   }
 
   async function findLinkedStudent() {
-    const {data,error}=await client.from("students").select("id,course_id,student_group,display_name").eq("auth_user_id",currentUser.id).maybeSingle();
+    const user=currentUser?.id;
+    if(!user)return;
+    const {data,error}=await client.from("students").select("id,course_id,student_group,display_name").eq("auth_user_id",user).maybeSingle();
+    if(currentUser?.id!==user)return;
     if(error) { console.warn(error); return; }
     student=data||null;
     updateStudentUI();
   }
 
   async function findLinkedTeacher() {
-    const {data,error}=await client.from("teacher_admins").select("auth_user_id").maybeSingle();
+    const user=currentUser?.id;
+    if(!user)return;
+    const {data,error}=await client.from("teacher_admins").select("auth_user_id").eq("auth_user_id",user).maybeSingle();
+    if(currentUser?.id!==user)return;
     if(error) { console.warn("No se ha podido comprobar el acceso de profesor:",error); return; }
     isTeacher=!!data;
     updateTeacherUI();
@@ -2197,7 +2227,7 @@
       $("dictionary-backup-comparison").replaceChildren();
       $("dictionary-backup-inspect").open=false;
       $("admin-list").replaceChildren();
-      adminLoadGeneration++;
+      adminLoadGeneration++;pendingLoadGeneration++;
       renderTeacherWordPreview();
       $("pending-list").replaceChildren();
       $("teacher-visit-count").textContent="—";
@@ -2518,11 +2548,18 @@
     const key=term=>term.normalize("NFC").trim().toLocaleLowerCase("es");
     const liveTerms=new Set(live.map(row=>key(row.words.term)));
     const liveWordIds=new Set(live.map(row=>row.words.id));
+    const titleCounts=new Map(),wordCounts=new Map();
+    for(const row of saved){
+      const title=key(row.words.term),wid=row.words.id;
+      titleCounts.set(title,(titleCounts.get(title)||0)+1);
+      wordCounts.set(wid,(wordCounts.get(wid)||0)+1);
+    }
     const result={equal:0,missing:[],changed:[],conflicts:[],newer:[]};
     for(const row of saved){
       const current=byId.get(row.id);
       if(!current){
-        const target=liveTerms.has(key(row.words.term)) || liveWordIds.has(row.words.id)?"conflicts":"missing";
+        const target=liveTerms.has(key(row.words.term)) || liveWordIds.has(row.words.id) ||
+          titleCounts.get(key(row.words.term))>1 || wordCounts.get(row.words.id)>1?"conflicts":"missing";
         result[target].push({term:row.words.term,id:row.id});
         continue;
       }
@@ -3021,7 +3058,8 @@
     try {
       const {error}=await client.auth.signOut();
       if(error) throw error;
-      student=null; currentUser=null; isTeacher=false; myVotes.clear();
+      student=null; currentUser=null; isTeacher=false; myVotes.clear();dictionaryLoadGeneration++;
+      dictionaryReadState="loading";
       projectionHistoryGeneration++;
       projectionHistory=[]; projectionHistoryIndex=0; projectionHistoryTotal=null;
       projectionHistoryHasMore=false; projectionHistoryNeedsRefresh=false; projectionHistoryLoading=false;
@@ -3075,30 +3113,40 @@
       return priority(a)-priority(b) || (a.r?.due||0)-(b.r?.due||0) || a.tie-b.tie;
     }).map(x=>x.e);
   }
+  function readReviewMemoryStrict(raw) {
+    if(raw===null)return new Map();
+    const rows=JSON.parse(raw);
+    if(!Array.isArray(rows))throw new Error("Progreso de repaso no válido.");
+    const parsed=parseReviewMemory(raw);
+    if(parsed.size!==rows.length)throw new Error("Progreso de repaso incompleto o duplicado.");
+    return parsed;
+  }
   function loadReviewMemory() {
-    try { reviewStorageOk=true; return parseReviewMemory(localStorage.getItem(reviewOwner)); }
+    try { const memory=readReviewMemoryStrict(localStorage.getItem(reviewOwner));reviewStorageOk=true;return memory; }
     catch(_) { reviewStorageOk=false; return new Map(); }
   }
   function rateReview(rating) {
-    if(reviewOwner!==reviewKey() || !reviewRevealed || ![0,1,2].includes(rating) || !reviewDeck[reviewIndex]) return;
+    if(dictionaryReadState!=="ready"||reviewOwner!==reviewKey() || !reviewRevealed || ![0,1,2].includes(rating) || !reviewDeck[reviewIndex]) return;
     const e=reviewDeck[reviewIndex];
     if(!entries.some(word=>word.id===e.id)){stopReview();return;}
     const now=Date.now();
     try{
-      const latest=parseReviewMemory(localStorage.getItem(reviewOwner));
+      const latest=readReviewMemoryStrict(localStorage.getItem(reviewOwner));
       for(const [id,r] of latest) if(!reviewMemory.has(id)||r.updated>=reviewMemory.get(id).updated) reviewMemory.set(id,r);
     }catch(_){reviewStorageOk=false;}
     reviewMemory.set(e.id,nextReviewRecord(reviewMemory.get(e.id),rating,now));
-    try{localStorage.setItem(reviewOwner,JSON.stringify([...reviewMemory]));reviewStorageOk=true;}
-    catch(_){reviewStorageOk=false;}
+    if(reviewStorageOk){
+      try{localStorage.setItem(reviewOwner,JSON.stringify([...reviewMemory]));}
+      catch(_){reviewStorageOk=false;}
+    }
     reviewTotals[rating]++;
     reviewIndex++;reviewRevealed=false;renderReviewCard();
   }
   function reviewStorageNote() {
-    return '<p class="small">'+(reviewStorageOk?'Progreso guardado en este dispositivo. No afecta a tus votos.':'El navegador no permite guardar el progreso; solo se conserva durante este repaso.')+'</p>';
+    return '<p class="small">'+(reviewStorageOk?'Progreso guardado en este dispositivo. No afecta a tus votos.':'No se puede guardar el progreso de forma segura; solo se conserva durante este repaso. No se sobrescribirán datos anteriores.')+'</p>';
   }
   function startReview(mode="due") {
-    if(!entries.length) { showNotice("Todavía no hay palabras disponibles para repasar."); return; }
+    if(dictionaryReadState!=="ready"||!entries.length) { showNotice("Todavía no hay palabras disponibles para repasar."); return; }
     reviewMode=mode==="all"?"all":"due";
     reviewOwner=reviewKey();
     reviewMemory=loadReviewMemory();
@@ -3248,6 +3296,10 @@
   }
 
   function renderEntries() {
+    if(dictionaryReadState==="loading"||dictionaryReadState==="error"){
+      $("cards").innerHTML='<div class="empty">'+(dictionaryReadState==="loading"?"Cargando las fichas…":"No se han podido cargar las fichas. Actualiza la página o comprueba tu conexión.")+'</div>';
+      return;
+    }
     renderUnvotedWords();
     updateFavoriteControls();
     const favorites=readFavorites()||new Set();
@@ -3300,6 +3352,7 @@
   }
 
   function openEntry(entryId) {
+    if(dictionaryReadState!=="ready")return;
     const e=entries.find(item=>item.id===entryId);
     if(e) $("entry-dialog").dataset.wordId=entryId;
     if(!e) return;

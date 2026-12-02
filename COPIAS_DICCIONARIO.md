@@ -19,3 +19,6 @@ La comprobación automática `database-recovery` usa PostgreSQL 17 en un contene
 
 ## Fuente común de las dos webs
 `index.html` y `sw.js` en la raíz son la fuente canónica. `node scripts/sync-course-shells.mjs --write` regenera los dos archivos de 4.º a partir de las diferencias específicas declaradas en `scripts/course-shell-overrides.json`. El comando `--check` (por defecto) no modifica archivos y falla si las páginas divergen. Se mantienen los HTML autónomos, los iconos y manifiestos específicos, y los espacios de caché aislados. No modifica datos del servidor. Una modificación de una regla específica exige revisar explícitamente sus dos variantes.
+
+## Auditoría de concurrencia y datos locales
+Las lecturas de diccionario y pendientes descartan las respuestas que pertenecen a una sesión o generación anterior. Una lectura fallida no vuelve a mostrar fichas potencialmente desactualizadas; no elimina datos del servidor. El repaso no sobrescribe almacenamiento local malformado. Las fichas ausentes con títulos o UUID de palabra duplicados dentro de la propia copia se consideran conflictos y no se ofrecen para recuperación.

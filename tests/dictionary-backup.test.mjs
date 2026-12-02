@@ -61,3 +61,16 @@ for(const site of ["index.html","4eso/index.html"]){
     assert.throws(()=>validate(backup([{...r,explained_at:"not a date"}]),"A"));
   });
 }
+
+for(const site of ["index.html","4eso/index.html"]){
+  const html=fs.readFileSync(path.join(root,site),"utf8");
+  const source=html.slice(html.indexOf("function compareDictionaryBackup("),html.indexOf("function renderDictionaryComparison("));
+  const compare=new Function(source+"return compareDictionaryBackup;")();
+  const row=(id,wordId,term)=>({id,course_id:"A",explained:false,explained_at:null,words:{id:wordId,term,origin:null,definition:null,story:null,photo_data:null}});
+  test(site+": ambiguities inside a backup are never offered for automatic recovery",()=>{
+    const saved=[row("1","w1","Ética"),row("2","w2","ÉTICA"),row("3","w3","Una"),row("4","w3","Otra"),row("5","w5","Segura")];
+    const result=compare(saved,[]);
+    assert.deepEqual(result.conflicts.map(r=>r.id),["1","2","3","4"]);
+    assert.deepEqual(result.missing.map(r=>r.id),["5"]);
+  });
+}
