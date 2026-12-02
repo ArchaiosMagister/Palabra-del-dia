@@ -102,7 +102,9 @@ for (const site of sites) {
     assert.ok(versionMatch[1].startsWith(site.cache));
     assert.ok(js.includes('key.startsWith("' + site.cache + '")'));
     assert.ok(js.includes('req.mode === "navigate"'));
-    assert.ok(js.includes('new URL(req.url).origin !== self.location.origin'));
+    assert.ok(js.includes('url.origin !== scope.origin'));
+    assert.ok(js.includes('url.pathname === scope.pathname'));
+    assert.ok(!js.includes('caches.match('), 'Read only the private cache');
     assert.ok(!js.includes("supabase.co"), "Never cache Supabase responses");
   });
 
@@ -134,4 +136,40 @@ test("The two installed PWAs never evict each other's caches", () => {
   assert.notEqual(name(bach), name(eso));
   assert.ok(!name(eso).startsWith("palabra-shell-bach-"));
   assert.ok(!name(bach).startsWith("palabra-shell-4eso-"));
+});
+
+
+test("Both workers coexist and ignore sibling routes and foreign caches", async () => {
+  const origin = "https://example.test";
+  const scopes = [origin + "/Palabra-del-dia/", origin + "/Palabra-del-dia/4eso/"];
+  const cacheNames = sites.map(site => text(site.dir, "sw.js").match(/const CACHE = "([^"]+)";/)[1]);
+  const data = new Map([
+    ["other-app", new Map(scopes.map(scope => [scope, "WRONG APP"]))],
+    ...cacheNames.map((name, i) => [name, new Map([[scopes[i], sites[i].name]])])
+  ]);
+  const caches = {
+    async keys() { return [...data.keys()]; },
+    async delete(name) { data.delete(name); },
+    async open(name) { assert.ok(data.has(name)); return { async match(key) { return data.get(name).get(key); } }; }
+  };
+  for (const [i, site] of sites.entries()) {
+    const handlers = {};
+    vm.runInNewContext(text(site.dir, "sw.js"), {
+      URL, Response, caches, fetch: async () => { throw Error("offline"); },
+      self: { registration: { scope: scopes[i] }, location: { origin }, clients: { claim: async () => {} }, addEventListener(type, cb) { handlers[type] = cb; } }
+    });
+    let task;
+    handlers.activate({ waitUntil(p) { task = p; } });
+    await task;
+    assert.ok(data.has("other-app") && cacheNames.every(name => data.has(name)));
+    const navigate = url => {
+      let result;
+      handlers.fetch({ request: { url, method: "GET", mode: "navigate" }, respondWith(p) { result = p; } });
+      return result;
+    };
+    assert.equal(await navigate(scopes[i]), site.name);
+    assert.equal(await navigate(scopes[i] + "index.html"), site.name);
+    assert.equal(navigate(scopes[1-i]), undefined);
+    assert.equal(navigate(origin + "/OtherApp/"), undefined);
+  }
 });
