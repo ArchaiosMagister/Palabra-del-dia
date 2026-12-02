@@ -1632,7 +1632,7 @@
     $("tab-pending").addEventListener("click", () => switchTab("pending"));
     $("teacher-projection-open").addEventListener("click", () => void openProjectionMode());
     $("tab-personal").addEventListener("click", () => switchTab("personal"));
-    $("course-select").addEventListener("change", async e => { if(isTeacher && !closeTeacherWordEditor(false)){e.target.value=selectedCourse;return;} selectedCourse=e.target.value; await loadEntries(); if(student) await loadStudentProposals(); if(isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); } });
+    $("course-select").addEventListener("change", async e => { if(isTeacher && !closeTeacherWordEditor(false)){e.target.value=selectedCourse;return;} stopReview(); selectedCourse=e.target.value; await loadEntries(); if(student) await loadStudentProposals(); if(isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); } });
     $("rank-course-select").addEventListener("change", async e => { await loadRankings(e.target.value); });
     $("search").addEventListener("input", renderEntries);
     $("word-sort").addEventListener("change", renderEntries);
@@ -1836,6 +1836,7 @@
   }
 
   function updateTeacherUI() {
+    if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     if(!isTeacher) { visibleStudentCodes.clear(); $("student-code-result").replaceChildren(); $("student-code-result").classList.add("hidden"); $("teacher-students").replaceChildren(); }
     $("teacher-access").classList.toggle("hidden",isTeacher);
     $("teacher-admin").classList.toggle("hidden",!isTeacher);
@@ -2513,6 +2514,7 @@
   }
 
   function updateStudentUI() {
+    if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     restoreStudentAccent();
     const linked=!!student;
     $("tab-personal").classList.toggle("hidden",!linked);
@@ -2567,26 +2569,84 @@
     return row ? Number(row.average_rating) : null;
   }
 
-  function startReview() {
+  // Study history is local, isolated by account and course; never a vote.
+  const REVIEW_DAY=86400000;
+  let reviewOwner=null,reviewMode="due",reviewMemory=new Map(),reviewStorageOk=true,reviewTotals=[0,0,0];
+  function reviewKey() {
+    return "palabra-review-v1:"+encodeURIComponent(student?.id?"student:"+student.id:isTeacher&&currentUser?.id?"teacher:"+currentUser.id:"visitor")+":"+selectedCourse;
+  }
+  function parseReviewMemory(raw) {
+    const result=new Map();
+    try {
+      const parsed=JSON.parse(raw||"[]");
+      if(!Array.isArray(parsed)) return result;
+      for(const row of parsed){
+        if(!Array.isArray(row) || row.length!==2 || typeof row[0]!=="string") continue;
+        const r=row[1];
+        if(r && Number.isFinite(r.due) && Number.isFinite(r.updated) && Number.isInteger(r.level) && r.level>=0 && r.level<=5 && [0,1,2].includes(r.rating)) result.set(row[0],r);
+      }
+    }catch(_){}
+    return result;
+  }
+  function nextReviewRecord(previous,rating,now) {
+    const level=rating===2?Math.min(5,(previous?.level||0)+1):0;
+    const days=rating===0?0:rating===1?1:[0,2,4,7,14,30][level];
+    return {level,rating,updated:now,due:now+(rating===0?10*60000:days*REVIEW_DAY)};
+  }
+  function chooseReviewDeck(words,memory,mode,now) {
+    const candidates=words.filter(e=>mode==="all" || !memory.has(e.id) || memory.get(e.id).due<=now);
+    return candidates.map(e=>({e,r:memory.get(e.id),tie:Math.random()})).sort((a,b)=>{
+      const priority=x=>x.r?(x.r.due<=now?0:2):1;
+      return priority(a)-priority(b) || (a.r?.due||0)-(b.r?.due||0) || a.tie-b.tie;
+    }).map(x=>x.e);
+  }
+  function loadReviewMemory() {
+    try { reviewStorageOk=true; return parseReviewMemory(localStorage.getItem(reviewOwner)); }
+    catch(_) { reviewStorageOk=false; return new Map(); }
+  }
+  function rateReview(rating) {
+    if(reviewOwner!==reviewKey() || !reviewRevealed || ![0,1,2].includes(rating) || !reviewDeck[reviewIndex]) return;
+    const e=reviewDeck[reviewIndex];
+    if(!entries.some(word=>word.id===e.id)){stopReview();return;}
+    const now=Date.now();
+    try{
+      const latest=parseReviewMemory(localStorage.getItem(reviewOwner));
+      for(const [id,r] of latest) if(!reviewMemory.has(id)||r.updated>=reviewMemory.get(id).updated) reviewMemory.set(id,r);
+    }catch(_){reviewStorageOk=false;}
+    reviewMemory.set(e.id,nextReviewRecord(reviewMemory.get(e.id),rating,now));
+    try{localStorage.setItem(reviewOwner,JSON.stringify([...reviewMemory]));reviewStorageOk=true;}
+    catch(_){reviewStorageOk=false;}
+    reviewTotals[rating]++;
+    reviewIndex++;reviewRevealed=false;renderReviewCard();
+  }
+  function reviewStorageNote() {
+    return '<p class="small">'+(reviewStorageOk?'Progreso guardado en este dispositivo. No afecta a tus votos.':'El navegador no permite guardar el progreso; solo se conserva durante este repaso.')+'</p>';
+  }
+  function startReview(mode="due") {
     if(!entries.length) { showNotice("Todavía no hay palabras disponibles para repasar."); return; }
-    const unseen=entries.filter(e=>!myVotes.has(e.id));
-    const seen=entries.filter(e=>myVotes.has(e.id));
-    const shuffle=list=>list.map(value=>({value,sort:Math.random()})).sort((a,b)=>a.sort-b.sort).map(item=>item.value);
-    reviewDeck=[...shuffle(unseen),...shuffle(seen)];
+    reviewMode=mode==="all"?"all":"due";
+    reviewOwner=reviewKey();
+    reviewMemory=loadReviewMemory();
+    reviewDeck=chooseReviewDeck(entries,reviewMemory,reviewMode,Date.now());
+    reviewTotals=[0,0,0];
     reviewIndex=0; reviewRevealed=false;
     $("cards").classList.add("hidden");
     $("review-panel").classList.remove("hidden");
     $("start-review").textContent="Volver al diccionario";
     renderReviewCard();
+    $("review-panel").scrollIntoView({block:"start"});
   }
 
   function renderReviewCard() {
     const panel=$("review-panel");
+    if(reviewOwner!==reviewKey()){stopReview();return;}
     if(reviewIndex>=reviewDeck.length) {
-      panel.innerHTML='<p class="review-progress">Repaso terminado</p><h3 class="review-word">¡Buen trabajo!</h3><p>Has recorrido todas las palabras de este curso.</p><div class="review-actions"><button class="primary" id="review-again" type="button">Repetir repaso</button><button class="review-secondary" id="review-exit" type="button">Volver al diccionario</button></div>';
-      $("review-again").addEventListener("click",startReview);
+      panel.innerHTML='<p class="review-progress">'+(reviewDeck.length?'Repaso terminado':'Al día')+'</p><h3 class="review-word">'+(reviewDeck.length?'Repaso completado':'No hay palabras pendientes de repaso')+'</h3>'+
+        (reviewDeck.length?'<p>No la sabía: '+reviewTotals[0]+' · Parcialmente: '+reviewTotals[1]+' · La sabía: '+reviewTotals[2]+'</p>':'<p>Puedes repasar todas las palabras si lo deseas.</p>')+
+        reviewStorageNote()+'<div class="review-actions"><button class="primary" id="review-again" type="button">Repasar todas</button><button class="review-secondary" id="review-due" type="button">Repasar pendientes</button><button class="review-secondary" id="review-exit" type="button">Volver al diccionario</button></div>';
+      $("review-again").addEventListener("click",()=>startReview("all"));
+      $("review-due").addEventListener("click",()=>startReview("due"));
       $("review-exit").addEventListener("click",stopReview);
-      removeStrayNewlineText(panel);
       return;
     }
     const e=reviewDeck[reviewIndex];
@@ -2596,20 +2656,24 @@
         (e.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(e.definition)+'</p>':'')+
         (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'')+wordPhotoMarkup(e);
     }
-    panel.innerHTML='<p class="review-progress">Palabra '+(reviewIndex+1)+' de '+reviewDeck.length+'</p>'+
+    panel.innerHTML='<p class="review-progress">'+(reviewMode==="due"?'Repaso pendiente':'Todas las palabras')+' · '+(reviewIndex+1)+' de '+reviewDeck.length+'</p>'+
       '<h3 class="review-word">'+formatTerm(e.term)+'</h3>'+
-      (reviewRevealed?'<div class="review-answer">'+(answer||'<p class="small">No hay más información disponible para esta palabra.</p>')+'</div>':'<p class="small">Piensa en su origen y significado antes de descubrir la respuesta.</p>')+
-      '<div class="review-actions">'+(reviewRevealed?'<button class="primary" id="review-next" type="button">'+(reviewIndex===reviewDeck.length-1?'Terminar':'Siguiente palabra')+' →</button>':'<button class="primary" id="review-reveal" type="button">Mostrar respuesta</button>')+
-      '<button class="review-secondary" id="review-exit" type="button">Salir del repaso</button></div>';
-    const reveal=$("review-reveal"), next=$("review-next");
+      (reviewRevealed?'<div class="review-answer">'+(answer||'<p class="small">No hay más información disponible para esta palabra.</p>')+'</div><p class="small">¿Cuánto recordabas antes de ver la respuesta?</p>':'<p class="small">Piensa en su origen y significado antes de descubrir la respuesta.</p>')+
+      '<div class="review-actions">'+(reviewRevealed?'<button class="review-secondary" data-review-rating="0" type="button">No la sabía</button><button class="review-secondary" data-review-rating="1" type="button">Parcialmente</button><button class="primary" data-review-rating="2" type="button">La sabía</button>':'<button class="primary" id="review-reveal" type="button">Mostrar respuesta</button>')+
+      '<button class="review-secondary" id="review-skip" type="button">Saltar</button><button class="review-secondary" id="review-exit" type="button">Salir del repaso</button></div>'+
+      (reviewIndex===0&&!reviewRevealed?'<div class="review-actions"><button class="review-secondary" id="review-switch-mode" type="button">'+(reviewMode==="due"?'Repasar todas':'Repasar pendientes')+'</button></div>':'')+reviewStorageNote();
+    const reveal=$("review-reveal"),switchMode=$("review-switch-mode");
     if(reveal) reveal.addEventListener("click",()=>{reviewRevealed=true;renderReviewCard();});
-    if(next) next.addEventListener("click",()=>{reviewIndex++;reviewRevealed=false;renderReviewCard();});
+    if(switchMode) switchMode.addEventListener("click",()=>startReview(reviewMode==="due"?"all":"due"));
+    for(const button of panel.querySelectorAll("[data-review-rating]")) button.addEventListener("click",()=>rateReview(Number(button.dataset.reviewRating)));
+    $("review-skip").addEventListener("click",()=>{reviewIndex++;reviewRevealed=false;renderReviewCard();});
     $("review-exit").addEventListener("click",stopReview);
-    removeStrayNewlineText(panel);
   }
 
   function stopReview() {
+    reviewDeck=[];reviewIndex=0;reviewRevealed=false;reviewOwner=null;reviewMemory=new Map();reviewTotals=[0,0,0];
     $("review-panel").classList.add("hidden");
+    $("review-panel").replaceChildren();
     $("cards").classList.remove("hidden");
     $("start-review").textContent="Repasar palabras";
   }

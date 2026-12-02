@@ -244,6 +244,26 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
        assert.equal(await student.locator("#dictionary-backup-input:visible").count(),0);
        await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
+       // Study results must not mutate popularity votes or the other user's progress.
+       const studyVotes=JSON.stringify([...db.votes]);
+       const studyRows=JSON.stringify(db.state.byCourse.get(site.course));
+       await student.locator("#start-review").click();
+       await student.locator("#review-reveal").click();
+       await student.locator('[data-review-rating="2"]').click();
+       await student.locator("#review-reveal").click();
+       await student.locator('[data-review-rating="0"]').click();
+       assert.match(await student.locator("#review-panel").innerText(),/Repaso completado/);
+       const key="palabra-review-v1:"+encodeURIComponent("student:mock-student-record")+":"+site.course;
+       const progress=await student.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+       assert.equal(progress.length,2);
+       assert.deepEqual(progress.map(([,r])=>r.rating).sort(),[0,2]);
+       await student.locator("#review-due").click();
+       assert.match(await student.locator("#review-panel").innerText(),/No hay palabras pendientes/);
+       await student.locator("#review-again").click();
+       await student.locator("#review-exit").click();
+       assert.equal(JSON.stringify([...db.votes]),studyVotes);
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),studyRows);
+       assert.equal(await teacher.evaluate(key=>localStorage.getItem(key),key),null);
        await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
