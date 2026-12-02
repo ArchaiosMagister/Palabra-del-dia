@@ -207,7 +207,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       for(const row of db.state.byCourse.get(site.course))
         if(!row.explained || row.id.endsWith("-latest")) row.words.photo_data=seedPhoto;
       // Backup must preserve all raw fichas, even pending ones.
-       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
        const beforeBackup=JSON.stringify(db.state.byCourse.get(site.course));
        const downloadPromise=teacher.waitForEvent("download");
        await teacher.locator("#dictionary-backup-export").click();
@@ -243,7 +243,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(await teacher.locator("#dictionary-backup-comparison").innerText(),"");
        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
        assert.equal(await student.locator("#dictionary-backup-input:visible").count(),0);
-       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
        await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
@@ -433,7 +433,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       // Reverse publication as a teacher, verify votes persist and the card disappears.
       await teacher.locator("#presentation-close").click();
       await teacher.locator("#tab-dictionary").click();
-      await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
+      await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
       const management=teacher.locator('#admin-list button[data-course-word="'+revealed+'"]');
       await management.waitFor();
       await management.click();
