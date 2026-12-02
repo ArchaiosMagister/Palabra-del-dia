@@ -206,7 +206,27 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       });
       for(const row of db.state.byCourse.get(site.course))
         if(!row.explained || row.id.endsWith("-latest")) row.words.photo_data=seedPhoto;
-      await teacher.locator("#teacher-projection-open").click();
+      // Backup must preserve all raw fichas, even pending ones.
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
+       const beforeBackup=JSON.stringify(db.state.byCourse.get(site.course));
+       const downloadPromise=teacher.waitForEvent("download");
+       await teacher.locator("#dictionary-backup-export").click();
+       const download=await downloadPromise;
+       const backup=JSON.parse(fs.readFileSync(await download.path(),"utf8"));
+       assert.equal(backup.format,"palabra-del-dia-dictionary");
+       assert.equal(backup.version,1);
+       assert.equal(backup.course_id,site.course);
+       assert.equal(backup.count,4);
+       assert.equal(backup.rows.filter(row=>row.explained).length,2);
+       for(const row of backup.rows) {
+         const original=db.state.byCourse.get(site.course).find(x=>x.id===row.id);
+         assert.deepEqual(row.words,{...original.words,photo_data:original.words.photo_data??null});
+         assert.equal(row.explained_at,original.explained_at);
+       }
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       assert.equal(await student.locator("#dictionary-backup-export:visible").count(),0);
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
+       await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
       try {
