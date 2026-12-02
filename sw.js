@@ -1,5 +1,5 @@
 // Cache only the public app shell. Never cache Supabase responses, QR credentials or authenticated API data.
-const CACHE = "palabra-shell-bach-v20";
+const CACHE = "palabra-shell-bach-v21";
 const SHELL = ["./", "./manifest.webmanifest", "./pwa-icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verificar que ambas webs derivan de la misma fuente
+        run: node scripts/sync-course-shells.mjs --check
       - name: Verificar las dos webs y PWA
         run: node --test tests/*.test.mjs
 

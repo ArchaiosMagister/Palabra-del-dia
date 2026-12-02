@@ -3153,18 +3153,6 @@
     $("start-review").textContent="Repasar palabras";
   }
 
-  function removeStrayNewlineText(root) {
-    if(!root) return;
-    for(const node of Array.from(root.childNodes)) {
-      if(node.nodeType===Node.TEXT_NODE) {
-        const value=node.textContent.trim();
-        if(value==="\\n" || value==="/n") node.remove();
-      } else if(node.nodeType===Node.ELEMENT_NODE && !["SCRIPT","STYLE","TEXTAREA"].includes(node.tagName)) {
-        removeStrayNewlineText(node);
-      }
-    }
-  }
-
   function renderUnvotedWords() {
     const section=$("unvoted-words");
     const canVote=!!student && (student.student_group==="bachillerato_2" || student.course_id===selectedCourse);
