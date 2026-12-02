@@ -43,7 +43,7 @@ const mockSdk=String.raw`
   const authUser={id:role==="teacher"?"mock-teacher":role==="student"?"mock-student":null};
   window.supabase={createClient:()=>({
     from,
-    rpc:async(name,args)=>["manage_teacher_word","manage_teacher_word_photo"].includes(name)
+    rpc:async(name,args)=>name==="restore_teacher_dictionary_missing"?window.__mockQuery({table:"rpc/restore_teacher_dictionary_missing",args,role,course:site}):["manage_teacher_word","manage_teacher_word_photo"].includes(name)
       ?window.__mockQuery({table:"rpc/manage_teacher_word",args,role,course:site})
       :({data:1,error:null}),
     auth:{
@@ -79,6 +79,13 @@ function mockDb(){
   const votes=new Map();
   let generatedWords=0;
   const fetchRows=async q=>{
+    if(q.table==="rpc/restore_teacher_dictionary_missing"){
+      if(q.role!=="teacher"||q.args.p_course_id!==q.course)return {error:{message:"No autorizado"}};
+      const rows=q.args.p_rows,live=db.state.byCourse.get(q.course);
+      if(rows.some(r=>live.some(x=>x.id===r.id||x.words.id===r.words.id||x.words.term===r.words.term)))return {error:{message:"Conflicto"}};
+      if(q.args.p_commit)live.push(...structuredClone(rows));
+      return {data:{committed:q.args.p_commit,count:rows.length,published:rows.filter(r=>r.explained).length,missing_created_at:0},error:null};
+    }
     if(q.table==="rpc/manage_teacher_word"){
       if(q.role!=="teacher"||q.args?.p_course_id!==q.course)
         return {data:null,error:{message:"Solo el profesor puede gestionar palabras"}};
@@ -272,6 +279,26 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(await teacher.locator("#dictionary-backup-comparison").innerText(),"");
        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
        assert.equal(await student.locator("#dictionary-backup-input:visible").count(),0);
+       // Recovery from a synthetic missing pending record, with explicit confirmation.
+       const absent={id:"synthetic-recovery-"+site.name,course_id:site.course,explained:false,explained_at:null,
+         words:{id:"synthetic-word-"+site.name,term:"Ficha de recuperación",origin:null,definition:"Recuperada",story:null,photo_data:null}};
+       const recoveryCopy={...backup,count:backup.count+1,rows:[...backup.rows,absent]};
+       await upload(recoveryCopy);
+       await teacher.locator("#dictionary-recovery-panel").waitFor({state:"visible"});
+       await teacher.locator("#dictionary-recovery-items input").check();
+       teacher.once("dialog",dialog=>dialog.dismiss());
+       await teacher.locator("#dictionary-recovery-apply").click();
+       await teacher.locator("#dictionary-recovery-status").filter({hasText:"cancelada"}).waitFor();
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       teacher.once("dialog",dialog=>dialog.accept());
+       await teacher.locator("#dictionary-recovery-apply").click();
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"Se han restaurado 1 fichas"}).waitFor();
+       assert.deepEqual(db.state.byCourse.get(site.course).find(r=>r.id===absent.id),absent);
+       // Remove only the synthetic test fixture from the mock; never from the application.
+       db.state.byCourse.set(site.course,db.state.byCourse.get(site.course).filter(r=>r.id!==absent.id));
+       await teacher.evaluate(()=>window.__emitWordUpdate());
+       await teacher.waitForFunction(()=>!document.querySelector("#admin-list").textContent.includes("Ficha de recuperación"));
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
        await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
        // Study results must not mutate popularity votes or the other user's progress.
        // Teacher-managed metadata remains separate from dictionary and vote rows.

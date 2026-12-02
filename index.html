@@ -711,11 +711,18 @@
          <details class="teacher-fold" id="dictionary-backup-inspect">
            <summary>Comprobar una copia guardada</summary>
            <div class="teacher-fold-content">
-             <p class="small">Compara un archivo JSON con el diccionario actual. No importa ni sobrescribe ninguna ficha.</p>
+             <p class="small">Compara un archivo JSON con el diccionario actual. Solo permite recuperar fichas ausentes tras una comprobación y confirmación explícitas; nunca sobrescribe las existentes.</p>
              <label for="dictionary-backup-input">Seleccionar copia del mismo curso</label>
              <input id="dictionary-backup-input" type="file" accept=".json,application/json">
              <p id="dictionary-compare-status" class="small" role="status" aria-live="polite"></p>
              <div id="dictionary-backup-comparison"></div>
+             <div id="dictionary-recovery-panel" class="hidden">
+               <h3>Recuperar fichas ausentes</h3>
+               <p class="small">Selecciona hasta diez fichas. Se conservan sus identificadores y estado de explicación. No recupera votos perdidos, temáticas, vínculos ni programación; no cambia ninguna ficha existente.</p>
+               <div id="dictionary-recovery-items"></div>
+               <button id="dictionary-recovery-apply" type="button" class="secondary" disabled>Comprobar y restaurar selección</button>
+               <p id="dictionary-recovery-status" class="small" role="status" aria-live="polite"></p>
+             </div>
            </div>
          </details>
          <div id="teacher-word-editor" class="hidden">
@@ -1881,6 +1888,7 @@
     $("teacher-word-form").addEventListener("submit",event=>void saveTeacherWord(event));
     $("teacher-word-new").addEventListener("click",resetTeacherWordForm);
     $("dictionary-backup-input").addEventListener("change",event=>void inspectDictionaryBackup(event));
+    $("dictionary-recovery-apply").addEventListener("click",()=>void restoreMissingDictionaryRows());
     $("dictionary-backup-export").addEventListener("click",()=>void exportDictionaryBackup());
     $("teacher-word-add").addEventListener("click",resetTeacherWordForm);
     $("teacher-word-close").addEventListener("click",()=>closeTeacherWordEditor());
@@ -2182,6 +2190,7 @@
       $("admin-word-state").value="all";
       $("admin-word-photo").value="all";
       $("admin-word-count").textContent="";
+      clearRecoveryPreview();
       $("dictionary-backup-status").textContent="";
       $("dictionary-backup-input").value="";
       $("dictionary-compare-status").textContent="";
@@ -2375,7 +2384,7 @@
       if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course)
         throw new Error("La sesión o el curso han cambiado.");
       const {data,error,count}=await client.from("course_words")
-        .select("id,course_id,explained,explained_at,words(id,term,origin,definition,story,photo_data)",{count:"exact"})
+        .select("id,course_id,explained,explained_at,words(id,term,origin,definition,story,photo_data,created_at)",{count:"exact"})
         .eq("course_id",course).order("id",{ascending:true}).range(offset,offset+pageSize-1);
       if(error) throw error;
       if(!Number.isSafeInteger(count) || count<0 || !Array.isArray(data))
@@ -2391,7 +2400,7 @@
         ids.add(row.id);
         rows.push({id:row.id,course_id:row.course_id,explained:row.explained,explained_at:row.explained_at??null,
           words:{id:word.id,term:word.term,origin:word.origin??null,definition:word.definition??null,
-            story:word.story??null,photo_data:word.photo_data??null}});
+            story:word.story??null,photo_data:word.photo_data??null,...(word.created_at?{created_at:word.created_at}:{})}});
       }
       if(rows.length===expected) break;
     }
@@ -2493,13 +2502,14 @@
         || !(row.explained_at===null || (typeof row.explained_at==="string" && Number.isFinite(Date.parse(row.explained_at))))
         || !row.words || typeof row.words.id!=="string" || !row.words.id
         || typeof row.words.term!=="string" || !row.words.term.trim()
+        || (row.words.created_at!==undefined&&row.words.created_at!==null&&!(typeof row.words.created_at==="string"&&Number.isFinite(Date.parse(row.words.created_at))))
         || fields.some(key=>!(row.words[key]===null || typeof row.words[key]==="string")))
         throw new Error("La copia contiene fichas incompletas o duplicadas.");
       seen.add(row.id);
       // Do not sanitize or truncate legacy data; compare it exactly as exported.
       return {id:row.id,course_id:row.course_id,explained:row.explained,explained_at:row.explained_at,
         words:{id:row.words.id,term:row.words.term,origin:row.words.origin,definition:row.words.definition,
-          story:row.words.story,photo_data:row.words.photo_data}};
+          story:row.words.story,photo_data:row.words.photo_data,...(row.words.created_at?{created_at:row.words.created_at}:{})}};
     });
   }
   function compareDictionaryBackup(saved,live) {
@@ -2520,6 +2530,7 @@
       if(row.words.id!==current.words.id) changed.push("identificador de palabra");
       for(const [field,label] of [["term","título"],["origin","origen"],["definition","significado"],["story","más información"],["photo_data","fotografía"]])
         if(row.words[field]!==current.words[field]) changed.push(label);
+      if(row.words.created_at&&row.words.created_at!==current.words.created_at) changed.push("fecha de creación");
       if(row.explained!==current.explained) changed.push("publicación");
       if(row.explained_at!==current.explained_at) changed.push("fecha");
       if(changed.length) result.changed.push({term:row.words.term,id:row.id,fields:changed});
@@ -2548,12 +2559,87 @@
       target.append(details);
     }
   }
+  // Only restore explicitly selected absent records; a fresh server check precedes every commit.
+  let recoveryPreview=null;
+  function clearRecoveryPreview(){
+    recoveryPreview=null;
+    $("dictionary-recovery-panel").classList.add("hidden");
+    $("dictionary-recovery-items").replaceChildren();
+    $("dictionary-recovery-status").textContent="";
+    $("dictionary-recovery-apply").disabled=true;
+  }
+  function showRecoveryPreview(saved,result,course,userId){
+    clearRecoveryPreview();
+    if(!result.missing.length)return;
+    const ids=new Set(result.missing.map(r=>r.id));
+    const rows=saved.filter(r=>ids.has(r.id));
+    recoveryPreview={rows,course,userId};
+    $("dictionary-recovery-panel").classList.remove("hidden");
+    const list=$("dictionary-recovery-items");
+    for(const row of rows){
+      const label=document.createElement("label"),checkbox=document.createElement("input"),name=document.createElement("span");
+      checkbox.type="checkbox";checkbox.value=row.id;checkbox.className="recovery-select";
+      name.textContent=row.words.term+(row.explained?" · explicada":" · pendiente");
+      label.className="teacher-word-actions";label.append(checkbox,name);list.append(label);
+      checkbox.addEventListener("change",()=>{
+        const checked=list.querySelectorAll("input:checked").length;
+        $("dictionary-recovery-apply").disabled=checked===0||checked>10;
+        $("dictionary-recovery-status").textContent=checked>10?"Selecciona como máximo diez fichas.":checked+" seleccionadas.";
+      });
+    }
+  }
+  async function restoreMissingDictionaryRows(){
+    const preview=recoveryPreview;
+    if(!preview||dictionaryBackupBusy||!isTeacher||currentUser?.id!==preview.userId||selectedCourse!==preview.course)return;
+    if(teacherWordDirty()||teacherWordSaving||photoLoading){$("dictionary-recovery-status").textContent="Guarda o descarta primero la ficha en edición.";return;}
+    const selected=new Set([...$("dictionary-recovery-items").querySelectorAll("input:checked")].map(el=>el.value));
+    const rows=preview.rows.filter(r=>selected.has(r.id));
+    if(!rows.length||rows.length>10)return;
+    if(new TextEncoder().encode(JSON.stringify(rows)).length>1900000){$("dictionary-recovery-status").textContent="El lote es demasiado grande; selecciona menos fichas.";return;}
+    const button=$("dictionary-recovery-apply"),status=$("dictionary-recovery-status");
+    dictionaryBackupBusy=true;button.disabled=true;$("dictionary-backup-input").disabled=true;$("dictionary-backup-export").disabled=true;
+    let committing=false;
+    try{
+      status.textContent="Comprobando en el servidor…";
+      const args={p_course_id:preview.course,p_rows:rows,p_commit:false};
+      const check=await client.rpc("restore_teacher_dictionary_missing",args);
+      if(check.error)throw check.error;
+      if(check.data?.committed!==false||check.data.count!==rows.length)throw new Error("Respuesta de comprobación inesperada.");
+      if(!isTeacher||currentUser?.id!==preview.userId||selectedCourse!==preview.course)return;
+      const names=rows.map(r=>r.words.term).join("\n");
+      if(!window.confirm("Recuperar "+rows.length+" fichas ausentes con sus identificadores originales?\n"+names+
+        "\n\n"+check.data.published+" volverán a estar visibles al alumnado. No se modificarán fichas existentes ni votos."+
+        (check.data.missing_created_at?"\n"+check.data.missing_created_at+" no conservan fecha original de creación en la copia.":""))){
+        status.textContent="Restauración cancelada. No se ha modificado ningún dato.";
+        return;
+      }
+      committing=true;
+      const result=await client.rpc("restore_teacher_dictionary_missing",{...args,p_commit:true});
+      if(result.error)throw result.error;
+      if(result.data?.committed!==true||result.data.count!==rows.length)throw new Error("Respuesta de restauración inesperada.");
+      if(!isTeacher||currentUser?.id!==preview.userId||selectedCourse!==preview.course)return;
+      clearRecoveryPreview();
+      $("dictionary-backup-comparison").replaceChildren();
+      $("dictionary-compare-status").textContent="Se han restaurado "+rows.length+" fichas. Vuelve a seleccionar la copia para verificar el resultado.";
+      await loadEntries();await loadAdminEntries();await loadRankings(preview.course);
+    }catch(error){
+      if(isTeacher&&currentUser?.id===preview.userId&&selectedCourse===preview.course){
+        clearRecoveryPreview();
+        $("dictionary-compare-status").textContent=committing?"No se pudo confirmar el resultado. Vuelve a comparar la copia antes de reintentar.":"No se ha podido validar la recuperación: "+String(error?.message||"función no disponible")+". No se ha modificado ningún dato.";
+      }
+    }finally{
+      dictionaryBackupBusy=false;$("dictionary-backup-input").disabled=false;$("dictionary-backup-export").disabled=false;
+      if(recoveryPreview===preview)button.disabled=false;
+    }
+  }
+
   async function inspectDictionaryBackup(event) {
     const input=event.currentTarget,file=input.files?.[0];
     input.value="";
     if(!file || !isTeacher || !currentUser || dictionaryBackupBusy) return;
     const userId=currentUser.id,course=selectedCourse,status=$("dictionary-compare-status");
     $("dictionary-backup-comparison").replaceChildren();
+    clearRecoveryPreview();
     dictionaryBackupBusy=true;
     input.disabled=true;
     $("dictionary-backup-export").disabled=true;
@@ -2570,7 +2656,8 @@
       const verifiedMeta=savedMeta?await readBackupMetadata(course,userId):null;
       if(JSON.stringify(live)!==JSON.stringify(verified)||JSON.stringify(liveMeta)!==JSON.stringify(verifiedMeta)) throw new Error("El diccionario ha cambiado. Repite la comprobación.");
       if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
-      renderDictionaryComparison(compareDictionaryBackup(saved,verified));
+      const comparison=compareDictionaryBackup(saved,verified);
+      renderDictionaryComparison(comparison);
       if(savedMeta){
         const note=document.createElement("p");
         if(!verifiedMeta)note.textContent="Metadatos de la copia: no disponibles en la base actual.";
@@ -2585,6 +2672,7 @@
         note.textContent="Programación local: "+(JSON.stringify(savedPlan)===JSON.stringify(local)?"idéntica a la copia.":"hay diferencias con la copia; no se han aplicado.");
         $("dictionary-backup-comparison").append(note);
       }
+      showRecoveryPreview(saved,comparison,course,userId);
       status.textContent="Comparación terminada. No se ha modificado ningún dato.";
     }catch(error){
       if(isTeacher && currentUser?.id===userId && selectedCourse===course)
