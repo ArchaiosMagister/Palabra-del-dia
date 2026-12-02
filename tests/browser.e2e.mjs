@@ -32,6 +32,7 @@ const mockSdk=String.raw`
       range(start,end){state.rangeStart=start;state.rangeEnd=end;return this},
       update(value){state.update=value;return this},
       insert(value){state.insert=value;return this},
+      delete(){state.delete=true;return this},
       upsert(value){state.upsert=value;return this},
       maybeSingle(){return window.__mockQuery({...state,single:true})},
       single(){return window.__mockQuery({...state,single:true})},
@@ -61,7 +62,7 @@ const mockSdk=String.raw`
 `;
 
 function mockDb(){
-  const state={byCourse:new Map(),calendar:null};
+  const state={byCourse:new Map(),calendar:null,topics:[],relations:[]};
   for(const site of sites){
     state.byCourse.set(site.course,[
       {id:site.name+"-prior",course_id:site.course,explained:true,explained_at:"2026-11-01T10:00:00.000Z",words:{id:"w0",term:"Antigua",origin:"Latin",definition:"Definición antigua",story:""}},
@@ -109,6 +110,33 @@ function mockDb(){
       return {data:state.calendar,error:null};
     }
     let rows=[];
+    if(["course_word_topics","course_word_relations"].includes(q.table)){
+      const topics=q.table==="course_word_topics",key=topics?"topics":"relations",list=state[key];
+      const ids=state.byCourse.get(q.course);
+      const belongs=id=>ids.some(r=>r.id===id);
+      const published=id=>ids.some(r=>r.id===id&&r.explained);
+      if(q.insert){
+        const r=q.insert;
+        assert.equal(q.role,"teacher");
+        assert.equal(r.course_id,q.course);
+        assert.ok(topics?belongs(r.course_word_id):belongs(r.left_id)&&belongs(r.right_id)&&r.left_id<r.right_id);
+        list.push({...r});
+        return {data:r,error:null};
+      }
+      if(q.delete){
+        assert.equal(q.role,"teacher");
+        const match=list.filter(r=>q.filters.every(f=>r[f.key]===f.value));
+        state[key]=list.filter(r=>!match.includes(r));
+        return {data:match[0]||null,error:null};
+      }
+      rows=list.filter(r=>r.course_id===q.course&&(q.role==="teacher"||(topics?published(r.course_word_id):published(r.left_id)&&published(r.right_id))));
+      if(q.select)rows=rows.map(r=>Object.fromEntries(q.select.split(",").map(k=>[k,r[k]]).concat([["course_id",r.course_id]])));
+      // Course filtering precedes projection of the response fields.
+      const count=rows.length;
+      rows.sort((a,b)=>{for(const {key} of q.orders||[]){if(a[key]<b[key])return -1;if(a[key]>b[key])return 1;}return 0;});
+      if(Number.isInteger(q.rangeStart))rows=rows.slice(q.rangeStart,q.rangeEnd+1);
+      return {data:rows.map(r=>Object.fromEntries(q.select.split(",").map(k=>[k,r[k]]))),count:q.wantCount?count:null,error:null};
+    }
     if(q.table==="courses") rows=[{id:q.course,name:"2026-2027",is_active:true}];
     else if(q.table==="teacher_admins") rows=q.role==="teacher"?[{auth_user_id:"mock-teacher"}]:[];
     else if(q.table==="students") rows=q.role==="student"?[{id:"mock-student-record",auth_user_id:"mock-student",course_id:q.course,student_group:"course",display_name:"Alumno de prueba",created_at:"2026-01-01"}]:[];
@@ -214,7 +242,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        const download=await downloadPromise;
        const backup=JSON.parse(fs.readFileSync(await download.path(),"utf8"));
        assert.equal(backup.format,"palabra-del-dia-dictionary");
-       assert.equal(backup.version,1);
+       assert.equal(backup.version,2);
+       assert.deepEqual(backup.metadata,{topics:[],relations:[]});
        assert.equal(backup.course_id,site.course);
        assert.equal(backup.count,4);
        assert.equal(backup.rows.filter(row=>row.explained).length,2);
@@ -245,6 +274,33 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(await student.locator("#dictionary-backup-input:visible").count(),0);
        await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
        // Study results must not mutate popularity votes or the other user's progress.
+       // Teacher-managed metadata remains separate from dictionary and vote rows.
+       const metaOriginal=JSON.stringify(db.state.byCourse.get(site.course));
+       const sourceId=site.name+"-prior",otherId=site.name+"-latest",pendingId=site.name+"-pending1";
+       await teacher.locator("#word-metadata-manager > summary").click();
+       await teacher.locator("#metadata-source option").filter({hasText:"Antigua"}).waitFor({state:"attached"});
+       await teacher.locator("#metadata-source").selectOption(sourceId);
+       await teacher.locator("#metadata-topic").selectOption("Historia");
+       await teacher.locator("#metadata-add-topic").click();
+       await teacher.locator("#metadata-status").filter({hasText:"Metadatos guardados"}).waitFor();
+       await teacher.locator("#metadata-target").selectOption(otherId);
+       await teacher.locator("#metadata-add-relation").click();
+       await teacher.locator("#metadata-current").getByText("Vínculo:",{exact:false}).waitFor();
+       await teacher.locator("#metadata-target").selectOption(pendingId);
+       await teacher.locator("#metadata-add-relation").click();
+       await teacher.waitForFunction(()=>document.querySelector("#metadata-current")?.textContent.includes("Pendiente uno"));
+       await student.evaluate(()=>window.__emitWordUpdate());
+       await student.locator("#topic-filter-label").waitFor({state:"visible"});
+       await student.locator("#topic-filter").selectOption("Historia");
+       assert.equal(await student.locator("#cards .entry-preview").count(),1);
+       await student.locator("#cards .entry-preview").click();
+       assert.equal(await student.locator("[data-related-entry]").count(),1);
+       await student.locator("[data-related-entry]").click();
+       assert.equal(await student.locator("[data-related-entry]").count(),1);
+       await student.locator("#close-entry-dialog").click();
+       await student.locator("#topic-filter").selectOption("");
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),metaOriginal);
+       await teacher.locator("#word-metadata-manager > summary").click();
        const studyVotes=JSON.stringify([...db.votes]);
        const studyRows=JSON.stringify(db.state.byCourse.get(site.course));
        await student.locator("#start-review").click();

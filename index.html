@@ -689,7 +689,7 @@
            <button id="dictionary-backup-export" type="button" class="secondary">Exportar copia del diccionario</button>
            <span id="dictionary-backup-status" class="small" role="status" aria-live="polite"></span>
          </div>
-         <p class="small">Incluye fichas explicadas y pendientes, fechas y fotografías. No incluye votos, alumnado ni credenciales. Guarda el archivo en privado.</p>
+         <p class="small">Incluye fichas explicadas y pendientes, fechas, fotografías, temáticas y vínculos cuando estén disponibles. No incluye votos, alumnado ni credenciales. Guarda el archivo en privado.</p>
          <details class="teacher-fold" id="dictionary-backup-inspect">
            <summary>Comprobar una copia guardada</summary>
            <div class="teacher-fold-content">
@@ -1657,7 +1657,7 @@
       if(!isTeacher||!$("word-metadata-manager").open)return;
       await loadAdminEntries();
       const ready=await loadWordMetadata();
-      if(isTeacher&&$("word-metadata-manager").open)$("metadata-status").textContent=ready?"":"Metadatos no disponibles. El diccionario original sigue intacto.";
+      if(isTeacher&&$("word-metadata-manager").open){$("metadata-status").textContent=ready?"":"Metadatos no disponibles. El diccionario original sigue intacto.";renderEntries();}
     });
     $("metadata-source").addEventListener("change",renderMetadataEditor);
     $("metadata-add-topic").addEventListener("click",()=>void mutateMetadata("topic",true,$("metadata-topic").value,$("metadata-source").value));
@@ -1743,6 +1743,7 @@
       if (student) { await loadEntries(); await loadStudentProposals(); }
       if (isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); }
     }
+    await loadWordMetadata();
     await loadRankings(selectedCourse);
     renderEntries();
     if (qrAccessCode) {
