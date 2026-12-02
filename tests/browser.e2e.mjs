@@ -320,6 +320,25 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(JSON.stringify([...db.votes]),studyVotes);
        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),studyRows);
        assert.equal(await teacher.evaluate(key=>localStorage.getItem(key),key),null);
+       // The local reservation never writes dictionary records or changes a vote.
+       const beforePlan=JSON.stringify(db.state.byCourse.get(site.course));
+       await teacher.locator("#draw-plan-manager > summary").click();
+       await teacher.locator("#draw-plan-word option").filter({hasText:"Pendiente uno"}).waitFor({state:"attached"});
+       await teacher.locator("#draw-plan-word").selectOption(pendingId);
+       await teacher.locator("#draw-plan-date").fill("2099-12-31");
+       await teacher.locator("#draw-plan-save").click();
+       assert.match(await teacher.locator("#draw-plan-list").innerText(),/Pendiente uno.*2099-12-31/);
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforePlan);
+       await teacher.locator("#draw-plan-manager > summary").click();
+       assert.equal(await student.locator("#draw-plan-manager:visible").count(),0);
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
+       const plannedDownload=teacher.waitForEvent("download");
+       await teacher.locator("#dictionary-backup-export").click();
+       const plannedBackup=JSON.parse(fs.readFileSync(await (await plannedDownload).path(),"utf8"));
+       assert.deepEqual(plannedBackup.planning,{version:1,rows:[{id:pendingId,mode:"normal",date:"2099-12-31"}]});
+       assert.equal(plannedBackup.metadata.topics.length,1);
+       assert.equal(plannedBackup.metadata.relations.length,2);
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
        await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
@@ -456,6 +475,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await teacher.locator("#projection-random").isDisabled(),true,"The reveal button is disabled immediately after activation");
       await teacher.locator("#projection-word .pending-card.is-revealed").waitFor({timeout:15000});
       const revealed=await teacher.locator("#projection-word .pending-card").getAttribute("data-pending-id");
+      assert.equal(revealed,site.name+"-pending2","A future reservation is not drawn");
+      assert.equal(db.state.byCourse.get(site.course).find(x=>x.id===pendingId).explained,false);
       const revealedCard=teacher.locator("#projection-word .pending-face-back");
       assert.equal(await teacher.locator("#projection-word .pending-face-front .word-photo").count(),0,"Never expose the photo on the hidden front");
       await revealedCard.locator(".word-photo").waitFor({state:"attached"});
@@ -495,6 +516,10 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal((await teacher.locator("#projection-history-count").textContent()).trim(),"3 / 3");
       await student.evaluate(()=>window.__emitWordUpdate());
       await student.waitForFunction(()=>document.querySelectorAll("#cards .entry-preview").length===3,{timeout:10000});
+      await teacher.waitForFunction(()=>document.querySelector("#projection-draw-info").textContent.includes("0 candidatas"),{timeout:10000});
+      assert.equal(await teacher.locator("#projection-random").isDisabled(),true,"Reserved word remains pending");
+      await teacher.locator(".projection-draw-options > summary").click();
+      await teacher.locator("#projection-draw-mode").selectOption("unrestricted");
       await teacher.waitForFunction(()=>!document.querySelector("#projection-random").disabled,{timeout:10000});
       assert.equal((await teacher.locator("#projection-count").textContent()).trim(),"1 palabra pendiente.");
       // Newly revealed word is available to the student in a separate browser context.

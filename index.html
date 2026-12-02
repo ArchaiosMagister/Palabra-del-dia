@@ -1069,9 +1069,11 @@
     const priority=eligible.filter(w=>records.get(w.id)?.mode==="priority");
     return priority.length?priority:eligible;
   }
-  function renderDrawEditor(){
+  function renderDrawEditor(reset=false){
     if(!isTeacher||!$("draw-plan-manager").open)return;
     const source=$("draw-plan-word"),previous=source.value;
+    const draftId=source.dataset.editingId||"";
+    const draftMode=$("draw-plan-mode").value,draftDate=$("draw-plan-date").value;
     source.replaceChildren(new Option("Selecciona una palabra pendiente",""));
     for(const word of pendingWords)source.add(new Option(plainWordText(word.term),word.id));
     source.value=pendingWords.some(w=>w.id===previous)?previous:"";
@@ -1079,8 +1081,10 @@
     try{plan=readDrawPlan();}
     catch(_){$("draw-plan-status").textContent="No se puede leer la programación. No se sobrescribirá.";plan=null;}
     const r=plan?.rows.find(r=>r.id===source.value);
-    $("draw-plan-mode").value=r?.mode||"normal";
-    $("draw-plan-date").value=r?.date||"";
+    const preserve=!reset&&source.value&&source.value===draftId;
+    $("draw-plan-mode").value=preserve?draftMode:r?.mode||"normal";
+    $("draw-plan-date").value=preserve?draftDate:r?.date||"";
+    source.dataset.editingId=source.value;
     $("draw-plan-date").disabled=$("draw-plan-mode").value==="excluded";
     $("draw-plan-save").disabled=!plan||!source.value||revealInProgress||dictionaryBackupBusy;
     $("draw-plan-remove").disabled=!plan||!r||revealInProgress||dictionaryBackupBusy;
@@ -1105,7 +1109,7 @@
       const next=validateDrawPlan({version:1,rows});
       localStorage.setItem(drawPlanKey(),JSON.stringify(next));
       $("draw-plan-status").textContent=remove?"Programación retirada.":"Programación guardada en este dispositivo.";
-      renderDrawEditor();updateProjectionControls();
+      renderDrawEditor(true);updateProjectionControls();
     }catch(_){$("draw-plan-status").textContent="No se pudo guardar. No se ha modificado el diccionario.";}
   }
   function drawTopicOptions(){
@@ -1119,6 +1123,8 @@
   }
   async function selectDrawCandidates(candidates){
     const mode=$("projection-draw-mode").value,topic=$("projection-draw-topic").value;
+    $("projection-draw-mode").disabled=true;
+    $("projection-draw-topic").disabled=true;
     if(mode==="unrestricted")return candidates.slice();
     const plan=readDrawPlan();
     const topics=topic?await readMetadataRows("course_word_topics","course_word_id,topic",["course_word_id","topic"],SITE_COURSE_ID):[];
@@ -1786,7 +1792,7 @@
     $("projection-draw-mode").addEventListener("change",updateProjectionControls);
     $("projection-draw-topic").addEventListener("change",updateProjectionControls);
     $("draw-plan-manager").addEventListener("toggle",()=>{if(isTeacher&&$("draw-plan-manager").open)void loadPendingWords();});
-    $("draw-plan-word").addEventListener("change",renderDrawEditor);
+    $("draw-plan-word").addEventListener("change",()=>renderDrawEditor(true));
     $("draw-plan-mode").addEventListener("change",()=>{
       const excluded=$("draw-plan-mode").value==="excluded";
       $("draw-plan-date").disabled=excluded;if(excluded)$("draw-plan-date").value="";
@@ -2132,6 +2138,7 @@
       pendingWords=[];
       $("draw-plan-manager").open=false;
       $("draw-plan-word").replaceChildren(new Option("Selecciona una palabra pendiente",""));
+      delete $("draw-plan-word").dataset.editingId;
       $("draw-plan-list").replaceChildren();$("draw-plan-status").textContent="";
       $("draw-plan-date").value="";$("draw-plan-mode").value="normal";
       $("projection-draw-mode").value="planned";$("projection-draw-topic").replaceChildren(new Option("Cualquier temática",""));
