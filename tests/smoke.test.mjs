@@ -60,10 +60,14 @@ for (const site of sites) {
     assert.ok(!html.includes("SUPABASE_SERVICE_ROLE_KEY"), "Secret key must not be in the browser");
   });
 
-  test(site.name + ": installable PWA uses a relative identity and scoped assets", () => {
+  test(site.name + ": installable PWA uses a unique origin-relative identity and scoped assets", () => {
     const html = text(site.dir, "index.html");
     const manifest = JSON.parse(text(site.dir, "manifest.webmanifest"));
-    assert.equal(manifest.id, "./");
+    const expected = "/Palabra-del-dia/" + (site.dir ? site.dir + "/" : "");
+    const manifestURL = new URL(expected + "manifest.webmanifest", "https://example.test");
+    const start = new URL(manifest.start_url, manifestURL);
+    assert.equal(new URL(manifest.id, start.origin).pathname, expected);
+    assert.equal(new URL(manifest.scope, manifestURL).pathname, expected);
     assert.equal(manifest.start_url, "./");
     assert.equal(manifest.scope, "./");
     assert.equal(manifest.display, "standalone");
