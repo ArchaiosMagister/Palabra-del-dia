@@ -221,6 +221,32 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         }));
         throw new Error("Projection failed to render latest: "+JSON.stringify({debug,errors}));
       }
+      // Progressive reveal leaves course records untouched.
+      const beforeProgressive=JSON.stringify(db.state.byCourse.get(site.course));
+      const toggle=teacher.locator("#projection-progressive-toggle");
+      const nextStep=teacher.locator("#projection-step-next");
+      const prevStep=teacher.locator("#projection-step-prev");
+      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-pressed"),"true");
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),0);
+      assert.equal(await teacher.locator("#projection-word .projection-photo:visible").count(),0);
+      assert.equal(await prevStep.isDisabled(),true);
+      await nextStep.click();
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),1);
+      await prevStep.click();
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),0);
+      for(let step=0;step<3 && !await nextStep.isDisabled();step++) await nextStep.click();
+      assert.equal(await nextStep.isDisabled(),true);
+      assert.ok(await teacher.locator("#projection-word .entry-text:visible").count()>=2);
+      assert.equal(await teacher.locator("#projection-word .projection-photo:visible").count(),1);
+      assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeProgressive);
+      await teacher.locator("#projection-history-prev").click();
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),0);
+      await teacher.locator("#projection-history-next").click();
+      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-pressed"),"false");
+      assert.ok(await teacher.locator("#projection-word .entry-text:visible").count()>=2);
+      assert.equal(await student.locator("#projection-progressive-toggle:visible").count(),0);
       const photoDisclosure=teacher.locator("#projection-word .projection-photo");
       const projectedPhoto=photoDisclosure.locator(".word-photo");
       await photoDisclosure.waitFor();

@@ -494,6 +494,9 @@
     .projection-word .entry-label{font-size:calc(10px * var(--projection-font-zoom))}
     .projection-word .small{font-size:calc(13px * var(--projection-font-zoom))}
     .projection-word .pending-label{font-size:calc(12px * var(--projection-font-zoom))}
+    .projection-step-hidden{display:none!important}
+    .projection-steps{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:0 auto 12px;text-align:center}
+    .projection-steps button,#projection-progressive-toggle{min-height:44px}
     .projection-history{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px;margin:14px auto 0;text-align:center}
     .projection-history button{min-height:44px;padding:8px 16px;font:600 15px "Source Sans 3",sans-serif}
     .projection-history button:disabled{opacity:.42;cursor:not-allowed}
@@ -776,11 +779,17 @@
         <output id="projection-zoom-value" class="projection-zoom-value" aria-live="polite">100 %</output>
         <button type="button" id="projection-zoom-in" class="secondary" aria-label="Aumentar tamaño de letra" title="Aumentar letra">+</button>
       </div>
+      <button type="button" id="projection-progressive-toggle" class="secondary" aria-pressed="false">Revelación progresiva: no</button>
       <button type="button" id="presentation-close" class="secondary">Salir del modo proyección ✕</button>
     </div>
   </div>
   <div id="presentation-stage" class="presentation-stage">
     <h2 id="projection-heading" class="projection-heading">Última palabra explicada</h2>
+    <div id="projection-steps" class="projection-steps hidden" role="group" aria-label="Revelación progresiva de la ficha">
+      <button id="projection-step-prev" type="button" class="secondary" disabled>Ocultar apartado</button>
+      <output id="projection-step-count" class="projection-history-count" aria-live="polite">—</output>
+      <button id="projection-step-next" type="button" class="primary" disabled>Mostrar apartado</button>
+    </div>
     <div id="projection-word" class="projection-word" aria-live="polite"></div>
     <div class="projection-history" role="group" aria-label="Historial de palabras explicadas">
       <button id="projection-history-prev" class="secondary" type="button" disabled>← Anterior</button>
@@ -985,7 +994,53 @@
   let projectionHistoryHasMore=false, projectionHistoryLoading=false, projectionHistoryNeedsRefresh=false;
   let projectionHistoryGeneration=0;
 
+  // Visual-only presentation state. No database or publication mutations.
+  let projectionProgressive=false, projectionStep=0, projectionSlideId=null;
+  function projectionStepGroups() {
+    const card=$("projection-word").querySelector(".pending-face-back, .word-card");
+    if(!card) return [];
+    const groups=[];
+    for(const child of card.children) {
+      if(child.classList.contains("entry-label") && child.nextElementSibling?.classList.contains("entry-text"))
+        groups.push({label:child.textContent,nodes:[child,child.nextElementSibling]});
+    }
+    const extras=Array.from(card.children).filter(el=>el.matches(".small, .projection-photo"));
+    if(groups.length) groups[groups.length-1].nodes.push(...extras);
+    else if(extras.length) groups.push({label:"Información",nodes:extras});
+    return groups;
+  }
+  function updateProjectionSteps() {
+    const groups=projectionStepGroups();
+    // An empty/loading card must not reset the current slide's step.
+    if(groups.length) projectionStep=Math.min(projectionStep,groups.length);
+    groups.forEach((group,index)=>group.nodes.forEach(node=>{
+      node.classList.toggle("projection-step-hidden",projectionProgressive && index>=projectionStep);
+      if(projectionProgressive && index>=projectionStep && node.tagName==="DETAILS") node.open=false;
+    }));
+    const busy=revealInProgress || projectionHistoryLoading;
+    const toggle=$("projection-progressive-toggle");
+    toggle.disabled=busy;
+    toggle.setAttribute("aria-pressed",String(projectionProgressive));
+    toggle.textContent=projectionProgressive?"Revelación progresiva: sí":"Revelación progresiva: no";
+    $("projection-steps").classList.toggle("hidden",!projectionProgressive || !groups.length);
+    $("projection-step-prev").disabled=busy || projectionStep===0;
+    $("projection-step-next").disabled=busy || projectionStep>=groups.length;
+    $("projection-step-count").textContent=groups.length?(projectionStep+1)+" / "+(groups.length+1):"—";
+    $("projection-step-next").textContent=projectionStep<groups.length?"Mostrar "+groups[projectionStep].label.toLocaleLowerCase("es"):"Ficha completa";
+  }
+  function setProjectionSlide(id) {
+    if(id!==projectionSlideId) projectionStep=0;
+    projectionSlideId=id;
+    updateProjectionSteps();
+  }
+  function moveProjectionStep(delta) {
+    if(!isTeacher || !$("presentation-dialog").open || !projectionProgressive || revealInProgress || projectionHistoryLoading) return;
+    projectionStep=Math.max(0,Math.min(projectionStepGroups().length,projectionStep+delta));
+    updateProjectionSteps();
+  }
+
   function updateProjectionHistoryControls() {
+    updateProjectionSteps();
     const available=isTeacher && $("presentation-dialog").open && !revealInProgress && !projectionHistoryLoading;
     const older=projectionHistoryNeedsRefresh
       ? projectionHistory.length>0
@@ -1006,6 +1061,7 @@
     if(!row?.words || !row.explained) return;
     projectionHistoryIndex=index;
     $("projection-word").innerHTML='<article class="word-card">'+projectionExplanationMarkup(row.words)+'</article>';
+    setProjectionSlide(row.id);
     $("projection-heading").textContent=index===0?"Última palabra explicada":"Palabra explicada anteriormente";
     $("presentation-dialog").scrollTop=0;
     updateProjectionHistoryControls();
@@ -1102,6 +1158,7 @@
     if(!isTeacher || !currentUser || revealInProgress) return;
     const dialog=$("presentation-dialog");
     $("projection-word").innerHTML='<p class="empty">Cargando última palabra explicada…</p>';
+    setProjectionSlide(null);
     $("projection-status").textContent="";
     $("projection-history-prev").disabled=true;
     $("projection-history-next").disabled=true;
@@ -1133,6 +1190,7 @@
       const word=candidates[randomPendingIndex(candidates.length)];
       const container=$("projection-word");
       container.innerHTML=pendingCardMarkup(word,false);
+      setProjectionSlide(null);
       const card=container.querySelector(".pending-card");
       // El giro presenta primero el título, sin mostrar ninguna explicación aún.
       await updateWordPublication(word.id,true);
@@ -1140,6 +1198,7 @@
       back.className="pending-face pending-face-back";
       back.innerHTML=projectionExplanationMarkup(word);
       card.querySelector(".pending-card-inner").append(back);
+      setProjectionSlide(word.id);
       if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         await new Promise(resolve=>setTimeout(resolve,350));
       }
@@ -1567,6 +1626,14 @@
       const button=event.target.closest("button");
       if(button?.dataset.revealId) void revealPendingWord(button.dataset.revealId,button);
     });
+    $("projection-progressive-toggle").addEventListener("click",()=>{
+      if(!isTeacher || !$("presentation-dialog").open || revealInProgress || projectionHistoryLoading) return;
+      projectionProgressive=!projectionProgressive;
+      projectionStep=0;
+      updateProjectionSteps();
+    });
+    $("projection-step-prev").addEventListener("click",()=>moveProjectionStep(-1));
+    $("projection-step-next").addEventListener("click",()=>moveProjectionStep(1));
     $("projection-random").addEventListener("click",()=>void revealRandomPendingWord());
     $("projection-history-prev").addEventListener("click",()=>void moveProjectionHistory(1));
     $("projection-history-next").addEventListener("click",()=>void moveProjectionHistory(-1));
