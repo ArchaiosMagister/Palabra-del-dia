@@ -32,3 +32,32 @@ for(const site of ["index.html","4eso/index.html"]){
     await assert.rejects(setup({modify:(r,start)=>start===50?{...r,data:[rows[0],...r.data.slice(1)]}:r}).read("A","teacher"));
   });
 }
+
+for(const site of ["index.html","4eso/index.html"]){
+  const html=fs.readFileSync(path.join(root,site),"utf8");
+  const source=html.slice(html.indexOf("function validateDictionaryBackup("),html.indexOf("function renderDictionaryComparison("));
+  const {validate,compare}=new Function(source+"return {validate:validateDictionaryBackup,compare:compareDictionaryBackup};")();
+  const row=(id,term)=>({id,course_id:"A",explained:true,explained_at:"2026-11-01T10:00:00Z",words:{id:"w-"+id,term,origin:null,definition:"def",story:"info",photo_data:null}});
+  const backup=rows=>({format:"palabra-del-dia-dictionary",version:1,course_id:"A",count:rows.length,rows});
+  test(site+": comparison separates identical, changed, missing, conflicting and new records",()=>{
+    const saved=[row("1","Una"),row("2","Dos"),row("3","Tres"),row("4","Cuatro")];
+    const live=[row("1","Una"),row("2","Dos"),row("5","CUATRO"),row("6","Seis")];
+    live[1].words.story="new info";
+    const snapshot=JSON.stringify(live);
+    const result=compare(validate(backup(saved),"A"),live);
+    assert.equal(result.equal,1);
+    assert.deepEqual(result.changed[0].fields,["más información"]);
+    assert.equal(result.missing[0].id,"3");
+    assert.equal(result.conflicts[0].id,"4");
+    assert.deepEqual(result.newer.map(x=>x.id),["5","6"]);
+    assert.equal(JSON.stringify(live),snapshot);
+  });
+  test(site+": malformed, cross-course and duplicate backups are rejected",()=>{
+    const r=row("1","Una");
+    assert.throws(()=>validate(backup([r]),"B"));
+    assert.throws(()=>validate(backup([r,r]),"A"));
+    assert.throws(()=>validate({...backup([r]),count:2},"A"));
+    assert.throws(()=>validate(backup([{...r,words:{id:"w",term:"T"}}]),"A"));
+    assert.throws(()=>validate(backup([{...r,explained_at:"not a date"}]),"A"));
+  });
+}

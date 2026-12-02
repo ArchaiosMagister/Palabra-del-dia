@@ -689,6 +689,16 @@
            <span id="dictionary-backup-status" class="small" role="status" aria-live="polite"></span>
          </div>
          <p class="small">Incluye fichas explicadas y pendientes, fechas y fotografías. No incluye votos, alumnado ni credenciales. Guarda el archivo en privado.</p>
+         <details class="teacher-fold" id="dictionary-backup-inspect">
+           <summary>Comprobar una copia guardada</summary>
+           <div class="teacher-fold-content">
+             <p class="small">Compara un archivo JSON con el diccionario actual. No importa ni sobrescribe ninguna ficha.</p>
+             <label for="dictionary-backup-input">Seleccionar copia del mismo curso</label>
+             <input id="dictionary-backup-input" type="file" accept=".json,application/json">
+             <p id="dictionary-compare-status" class="small" role="status" aria-live="polite"></p>
+             <div id="dictionary-backup-comparison"></div>
+           </div>
+         </details>
          <div id="teacher-word-editor" class="hidden">
 
         <form id="teacher-word-form" class="teacher-word-form">
@@ -1677,6 +1687,7 @@
     $("teacher-word-photo-remove").addEventListener("click",()=>{if(!teacherWordSaving){setTeacherPhoto();renderTeacherWordPreview();}});
     $("teacher-word-form").addEventListener("submit",event=>void saveTeacherWord(event));
     $("teacher-word-new").addEventListener("click",resetTeacherWordForm);
+    $("dictionary-backup-input").addEventListener("change",event=>void inspectDictionaryBackup(event));
     $("dictionary-backup-export").addEventListener("click",()=>void exportDictionaryBackup());
     $("teacher-word-add").addEventListener("click",resetTeacherWordForm);
     $("teacher-word-close").addEventListener("click",()=>closeTeacherWordEditor());
@@ -1848,6 +1859,10 @@
       $("admin-word-photo").value="all";
       $("admin-word-count").textContent="";
       $("dictionary-backup-status").textContent="";
+      $("dictionary-backup-input").value="";
+      $("dictionary-compare-status").textContent="";
+      $("dictionary-backup-comparison").replaceChildren();
+      $("dictionary-backup-inspect").open=false;
       $("admin-list").replaceChildren();
       adminLoadGeneration++;
       renderTeacherWordPreview();
@@ -2067,6 +2082,7 @@
     const course=selectedCourse,userId=currentUser.id,button=$("dictionary-backup-export"),status=$("dictionary-backup-status");
     dictionaryBackupBusy=true;
     button.disabled=true;
+    $("dictionary-backup-input").disabled=true;
     status.textContent="Leyendo y comprobando todas las fichas…";
     try {
       const first=await readDictionaryBackup(course,userId);
@@ -2093,6 +2109,104 @@
     } finally {
       dictionaryBackupBusy=false;
       button.disabled=false;
+      $("dictionary-backup-input").disabled=false;
+    }
+  }
+
+  // Import is a dry run: a backup is never treated as authority to overwrite live records.
+  function validateDictionaryBackup(backup,course) {
+    if(!backup || backup.format!=="palabra-del-dia-dictionary" || backup.version!==1
+      || backup.course_id!==course || !Array.isArray(backup.rows)
+      || !Number.isSafeInteger(backup.count) || backup.count!==backup.rows.length)
+      throw new Error("Formato, curso o número de fichas incorrectos.");
+    const seen=new Set(), fields=["origin","definition","story","photo_data"];
+    return backup.rows.map(row=>{
+      if(!row || typeof row.id!=="string" || !row.id || seen.has(row.id)
+        || row.course_id!==course || typeof row.explained!=="boolean"
+        || !(row.explained_at===null || (typeof row.explained_at==="string" && Number.isFinite(Date.parse(row.explained_at))))
+        || !row.words || typeof row.words.id!=="string" || !row.words.id
+        || typeof row.words.term!=="string" || !row.words.term.trim()
+        || fields.some(key=>!(row.words[key]===null || typeof row.words[key]==="string")))
+        throw new Error("La copia contiene fichas incompletas o duplicadas.");
+      seen.add(row.id);
+      // Do not sanitize or truncate legacy data; compare it exactly as exported.
+      return {id:row.id,course_id:row.course_id,explained:row.explained,explained_at:row.explained_at,
+        words:{id:row.words.id,term:row.words.term,origin:row.words.origin,definition:row.words.definition,
+          story:row.words.story,photo_data:row.words.photo_data}};
+    });
+  }
+  function compareDictionaryBackup(saved,live) {
+    const byId=new Map(live.map(row=>[row.id,row]));
+    const savedIds=new Set(saved.map(row=>row.id));
+    const key=term=>term.normalize("NFC").trim().toLocaleLowerCase("es");
+    const liveTerms=new Set(live.map(row=>key(row.words.term)));
+    const liveWordIds=new Set(live.map(row=>row.words.id));
+    const result={equal:0,missing:[],changed:[],conflicts:[],newer:[]};
+    for(const row of saved){
+      const current=byId.get(row.id);
+      if(!current){
+        const target=liveTerms.has(key(row.words.term)) || liveWordIds.has(row.words.id)?"conflicts":"missing";
+        result[target].push({term:row.words.term,id:row.id});
+        continue;
+      }
+      const changed=[];
+      if(row.words.id!==current.words.id) changed.push("identificador de palabra");
+      for(const [field,label] of [["term","título"],["origin","origen"],["definition","significado"],["story","más información"],["photo_data","fotografía"]])
+        if(row.words[field]!==current.words[field]) changed.push(label);
+      if(row.explained!==current.explained) changed.push("publicación");
+      if(row.explained_at!==current.explained_at) changed.push("fecha");
+      if(changed.length) result.changed.push({term:row.words.term,id:row.id,fields:changed});
+      else result.equal++;
+    }
+    for(const row of live) if(!savedIds.has(row.id)) result.newer.push({term:row.words.term,id:row.id});
+    return result;
+  }
+  function renderDictionaryComparison(result) {
+    const target=$("dictionary-backup-comparison");
+    target.replaceChildren();
+    const summary=document.createElement("p");
+    summary.textContent=result.equal+" idénticas · "+result.missing.length+" ausentes · "+result.changed.length+" modificadas · "+
+      result.conflicts.length+" conflictos de identidad · "+result.newer.length+" solo en la web.";
+    target.append(summary);
+    for(const [label,rows] of [["Ausentes en la web",result.missing],["Modificadas",result.changed],["Conflictos de identidad",result.conflicts],["Solo en la web (se conservan)",result.newer]]){
+      if(!rows.length) continue;
+      const details=document.createElement("details"),heading=document.createElement("summary"),list=document.createElement("ul");
+      heading.textContent=label+" ("+rows.length+")";
+      for(const row of rows){
+        const item=document.createElement("li");
+        item.textContent=row.term+(row.fields?" — "+row.fields.join(", "):"");
+        list.append(item);
+      }
+      details.append(heading,list);
+      target.append(details);
+    }
+  }
+  async function inspectDictionaryBackup(event) {
+    const input=event.currentTarget,file=input.files?.[0];
+    input.value="";
+    if(!file || !isTeacher || !currentUser || dictionaryBackupBusy) return;
+    const userId=currentUser.id,course=selectedCourse,status=$("dictionary-compare-status");
+    $("dictionary-backup-comparison").replaceChildren();
+    dictionaryBackupBusy=true;
+    input.disabled=true;
+    $("dictionary-backup-export").disabled=true;
+    status.textContent="Comprobando copia y diccionario actual…";
+    try{
+      if(file.size>256*1024*1024) throw new Error("El archivo supera el límite de 256 MB.");
+      const saved=validateDictionaryBackup(JSON.parse(await file.text()),course);
+      const live=await readDictionaryBackup(course,userId);
+      const verified=await readDictionaryBackup(course,userId);
+      if(JSON.stringify(live)!==JSON.stringify(verified)) throw new Error("El diccionario ha cambiado. Repite la comprobación.");
+      if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
+      renderDictionaryComparison(compareDictionaryBackup(saved,verified));
+      status.textContent="Comparación terminada. No se ha modificado ningún dato.";
+    }catch(error){
+      if(isTeacher && currentUser?.id===userId && selectedCourse===course)
+        status.textContent="No se pudo comparar la copia. "+(error instanceof SyntaxError?"JSON inválido.":String(error.message||""));
+    }finally{
+      dictionaryBackupBusy=false;
+      input.disabled=false;
+      $("dictionary-backup-export").disabled=false;
     }
   }
 

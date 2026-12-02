@@ -225,6 +225,24 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        }
        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
        assert.equal(await student.locator("#dictionary-backup-export:visible").count(),0);
+       await teacher.locator("#dictionary-backup-inspect > summary").click();
+       const fileInput=teacher.locator("#dictionary-backup-input");
+       const upload=object=>fileInput.setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(object))});
+       await upload(backup);
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"Comparación terminada"}).waitFor();
+       assert.match(await teacher.locator("#dictionary-backup-comparison").innerText(),/4 idénticas · 0 ausentes · 0 modificadas/);
+       const altered=structuredClone(backup);
+       altered.rows[0].words.story="<img src=x onerror=alert(1)>";
+       altered.rows[0].words.term="<img src=x onerror=alert(1)>";
+       await upload(altered);
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"Comparación terminada"}).waitFor();
+       assert.match(await teacher.locator("#dictionary-backup-comparison").innerText(),/3 idénticas · 0 ausentes · 1 modificadas/);
+       assert.equal(await teacher.locator("#dictionary-backup-comparison img").count(),0);
+       await upload({...backup,course_id:"other-course"});
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"No se pudo comparar"}).waitFor();
+       assert.equal(await teacher.locator("#dictionary-backup-comparison").innerText(),"");
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       assert.equal(await student.locator("#dictionary-backup-input:visible").count(),0);
        await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
        await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
