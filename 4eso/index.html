@@ -569,10 +569,28 @@
         <option value="alpha">Orden alfabético</option>
         <option value="rating">Mejor valoradas</option>
         <option value="votes">Más votadas</option>
+        <option value="recent">Explicadas más recientemente</option>
+        <option value="oldest">Explicadas primero</option>
       </select></label>
       <label id="topic-filter-label" class="word-sort-control hidden" for="topic-filter"><span>Temática</span><select id="topic-filter"><option value="">Todas las temáticas</option></select></label>
       <button id="start-review" class="review-toolbar-button" type="button">Repasar palabras</button>
     </div>
+    <details class="word-accordion" id="dictionary-history-options">
+      <summary><span>Historial y favoritos</span><span class="accordion-symbol" aria-hidden="true"></span></summary>
+      <div class="accordion-content">
+        <div class="teacher-word-actions">
+          <label class="word-sort-control">Fecha de explicación <select id="history-filter">
+            <option value="all">Todas las fechas</option><option value="week">Últimos 7 días</option><option value="month">Últimos 30 días</option><option value="custom">Intervalo personalizado</option><option value="undated">Sin fecha registrada</option>
+          </select></label>
+          <label><input id="favorites-only" type="checkbox"> Solo favoritos <span class="small" id="favorites-count"></span></label>
+        </div>
+        <div id="history-custom" class="teacher-word-actions hidden">
+          <label>Desde <input id="history-start" type="date"></label><label>Hasta <input id="history-end" type="date"></label>
+        </div>
+        <p id="history-status" class="small" role="status" aria-live="polite"></p>
+        <p class="small">Los favoritos se guardan en este dispositivo por usuario y curso; no afectan a las votaciones. Para una evaluación, selecciona sus fechas.</p>
+      </div>
+    </details>
     <details class="word-accordion" open>
       <summary><span>Palabras explicadas en clase</span><span class="accordion-symbol" aria-hidden="true"></span></summary>
       <div class="accordion-content">
@@ -1788,6 +1806,9 @@
     $("rank-course-select").addEventListener("change", async e => { await loadRankings(e.target.value); });
     $("search").addEventListener("input", renderEntries);
     $("word-sort").addEventListener("change", renderEntries);
+    for(const id of ["history-filter","history-start","history-end"])$(id).addEventListener("change",updateHistoryControls);
+    $("favorites-only").addEventListener("change",renderEntries);
+    window.addEventListener("storage",event=>{if(event.key===favoritesKey()){updateFavoriteControls();renderEntries();if($("entry-dialog").open)openEntry($("entry-dialog").dataset.wordId);}});
     $("topic-filter").addEventListener("change",renderEntries);
     $("projection-draw-mode").addEventListener("change",updateProjectionControls);
     $("projection-draw-topic").addEventListener("change",updateProjectionControls);
@@ -2050,7 +2071,7 @@
   async function loadEntries() {
     $("cards").innerHTML='<div class="empty">Cargando las fichas…</div>';
     const {data,error}=await client.from("course_words")
-      .select("id,course_id,words(id,term,origin,definition,story,photo_data)")
+      .select("id,course_id,explained_at,words(id,term,origin,definition,story,photo_data)")
       .eq("course_id",selectedCourse).eq("explained",true);
     if(error) { $("cards").innerHTML='<div class="empty">No se han podido cargar las fichas.</div>'; return; }
     entries=(data||[]).filter(row=>row.words).map(row=>({...row.words,...row})).sort((a,b)=>a.term.localeCompare(b.term,"es"));
@@ -2127,6 +2148,7 @@
   }
 
   function updateTeacherUI() {
+    updateFavoriteControls(true);
     if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     if(!isTeacher) { visibleStudentCodes.clear(); $("student-code-result").replaceChildren(); $("student-code-result").classList.add("hidden"); $("teacher-students").replaceChildren(); }
     $("teacher-access").classList.toggle("hidden",isTeacher);
@@ -2878,6 +2900,7 @@
   }
 
   function updateStudentUI() {
+    updateFavoriteControls(true);
     if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     restoreStudentAccent();
     const linked=!!student;
@@ -3063,17 +3086,97 @@
       btn.addEventListener("click",()=>openEntry(btn.dataset.unvotedEntry)));
   }
 
+  // Study bookmarks are separate from popularity votes, scoped to the current identity and course.
+  function favoritesKey(){return reviewKey().replace("palabra-review-v1:","palabra-favorites-v1:");}
+  function parseFavorites(raw){
+    const value=JSON.parse(raw||"[]");
+    if(!Array.isArray(value)||value.some(id=>typeof id!=="string"||!id))throw new Error("Favoritos no válidos.");
+    return new Set(value);
+  }
+  function readFavorites(){
+    try{return parseFavorites(localStorage.getItem(favoritesKey()));}
+    catch(_){return null;}
+  }
+  function updateFavoriteControls(reset=false){
+    if(reset)$("favorites-only").checked=false;
+    const favorites=readFavorites();
+    $("favorites-only").disabled=favorites===null;
+    if(favorites===null)$("favorites-only").checked=false;
+    const count=favorites?entries.filter(e=>favorites.has(e.id)).length:0;
+    $("favorites-count").textContent=favorites===null?"No disponibles en este dispositivo":"("+count+")";
+  }
+  function toggleFavorite(id){
+    if(!entries.some(e=>e.id===id))return;
+    try{
+      const key=favoritesKey(),favorites=parseFavorites(localStorage.getItem(key));
+      if(favorites.has(id))favorites.delete(id);else favorites.add(id);
+      localStorage.setItem(key,JSON.stringify([...favorites]));
+      updateFavoriteControls();renderEntries();
+      const button=$("entry-favorite");
+      if(button&&$("entry-dialog").dataset.wordId===id){
+        const selected=favorites.has(id);
+        button.textContent=selected?"♥ Quitar de favoritos":"♡ Guardar en favoritos";
+        button.setAttribute("aria-pressed",String(selected));
+      }
+    }catch(_){showNotice("No se pudieron guardar los favoritos. Los datos del diccionario no han cambiado.");}
+  }
+  function publicationDay(value){
+    if(typeof value!=="string"||!value||!Number.isFinite(Date.parse(value)))return "";
+    const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(value));
+    const part=key=>parts.find(p=>p.type===key).value;
+    return part("year")+"-"+part("month")+"-"+part("day");
+  }
+  function historyBounds(mode,today,start,end){
+    if(mode==="custom")return {start,end,valid:(!start||validLectiveDate(start))&&(!end||validLectiveDate(end))&&(!start||!end||start<=end)};
+    if(mode==="week"||mode==="month"){
+      const days=mode==="week"?6:29;
+      return {start:new Date(Date.parse(today+"T00:00:00Z")-days*86400000).toISOString().slice(0,10),end:today,valid:true};
+    }
+    return {start:"",end:"",valid:true};
+  }
+  function historyMatches(entry,mode,bounds){
+    if(mode==="all")return true;
+    const day=publicationDay(entry.explained_at);
+    if(mode==="undated")return !day;
+    return bounds.valid&&!!day&&(!bounds.start||day>=bounds.start)&&(!bounds.end||day<=bounds.end);
+  }
+  function chronologicalOrder(a,b,ascending=false){
+    const x=Date.parse(a.explained_at??""),y=Date.parse(b.explained_at??"");
+    const hasX=Number.isFinite(x),hasY=Number.isFinite(y);
+    if(hasX!==hasY)return hasX?-1:1;
+    return (hasX?(ascending?x-y:y-x):0)||a.term.localeCompare(b.term,"es")||a.id.localeCompare(b.id);
+  }
+  function publicationLabel(entry){
+    const day=publicationDay(entry.explained_at);
+    return day?day.split("-").reverse().join("/"):"Sin fecha registrada";
+  }
+  function updateHistoryControls(){
+    const mode=$("history-filter").value;
+    $("history-custom").classList.toggle("hidden",mode!=="custom");
+    const bounds=historyBounds(mode,lectiveToday(),$("history-start").value,$("history-end").value);
+    $("history-status").textContent=bounds.valid?"":"La fecha inicial debe ser anterior o igual a la final.";
+    if(mode!=="all"&&$("word-sort").value!=="oldest")$("word-sort").value="recent";
+    renderEntries();
+  }
+
   function renderEntries() {
     renderUnvotedWords();
+    updateFavoriteControls();
+    const favorites=readFavorites()||new Set();
+    const historyMode=$("history-filter").value;
+    const bounds=historyBounds(historyMode,lectiveToday(),$("history-start").value,$("history-end").value);
     const query=$("search").value.trim().toLocaleLowerCase("es");
     const ratingByWord=new Map(rankings.map(r=>[r.course_word_id,r]));
     const getVotes=e=>Number(ratingByWord.get(e.id)?.vote_count||0);
     const getRating=e=>Number(ratingByWord.get(e.id)?.average_rating||0);
     const alphabetical=(a,b)=>a.term.localeCompare(b.term,"es");
     const topic=$("topic-filter").value;
-    const visible=entries.filter(e=>(!topic||metadataTopics.some(row=>row.course_word_id===e.id&&row.topic===topic))&&[e.term,e.origin,e.definition,e.story]
+    const visible=entries.filter(e=>(!$("favorites-only").checked||favorites.has(e.id))&&historyMatches(e,historyMode,bounds)&&(!topic||metadataTopics.some(row=>row.course_word_id===e.id&&row.topic===topic))&&[e.term,e.origin,e.definition,e.story]
       .some(v=>plainWordText(v).toLocaleLowerCase("es").includes(query)));
-    switch($("word-sort").value) {
+    const sort=$("word-sort").value;
+    switch(sort) {
+      case "recent":visible.sort((a,b)=>chronologicalOrder(a,b));break;
+      case "oldest":visible.sort((a,b)=>chronologicalOrder(a,b,true));break;
       case "rating":
         visible.sort((a,b)=>getRating(b)-getRating(a)||getVotes(b)-getVotes(a)||alphabetical(a,b));
         break;
@@ -3092,6 +3195,8 @@
       return '<button type="button" class="entry-preview" data-open-entry="'+escapeHtml(e.id)+'">'+
         '<span class="entry-preview-head"><span class="preview-term">'+formatTerm(e.term)+'</span>'+
         '<span class="preview-rating'+(votes?'':' preview-rating-empty')+'">'+escapeHtml(score)+'</span></span>'+
+        ((historyMode!=="all"||sort==="recent"||sort==="oldest")?'<span class="small">'+escapeHtml(publicationLabel(e))+'</span>':'')+
+        (favorites.has(e.id)?'<span class="small" aria-label="Favorita">♥ Favorita</span>':'')+
         (shortText?'<span class="preview-text">'+formatText(shortText)+'</span>':'')+
         '<span class="preview-footer"><span class="preview-votes">'+votes+' '+(votes===1?'voto':'votos')+'</span>'+
         '<span class="preview-more">Abrir ficha →</span></span></button>';
@@ -3111,6 +3216,8 @@
     if(e) $("entry-dialog").dataset.wordId=entryId;
     if(!e) return;
     const ownCourse=student && (student.student_group==="bachillerato_2" || student.course_id===selectedCourse);
+    const favoriteSet=readFavorites(),favorite=favoriteSet?.has(e.id);
+    const favoriteMarkup='<div class="teacher-word-actions"><button type="button" class="secondary" id="entry-favorite" aria-pressed="'+Boolean(favorite)+'"'+(favoriteSet===null?' disabled':'')+'>'+(favorite?'♥ Quitar de favoritos':'♡ Guardar en favoritos')+'</button><span class="small">Explicada: '+escapeHtml(publicationLabel(e))+'</span></div>';
     const average=ratingFor(e);
     const score=average===null?"Aún sin votos":("Media: "+average.toFixed(2).replace(".",",")+"/5");
     const teacherStats=isTeacher
@@ -3126,12 +3233,13 @@
       (e.origin?'<div class="entry-label">Origen</div><p class="entry-text">'+formatText(e.origin)+'</p>':'')+
       (e.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(e.definition)+'</p>':'')+
       (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'')+
-      wordPhotoMarkup(e)+entryMetadataMarkup(e)+
+      wordPhotoMarkup(e)+entryMetadataMarkup(e)+favoriteMarkup+
       '<div class="vote-area"><span class="small">'+escapeHtml(score)+'</span>'+
       (ownCourse?'<div class="stars" aria-label="Valorar de una a cinco estrellas">'+[1,2,3,4,5].map(n=>'<button type="button" class="'+(myVotes.get(e.id)>=n?'chosen':'')+'" data-entry="'+escapeHtml(e.id)+'" data-rating="'+n+'" title="'+n+' estrellas" aria-label="'+n+' estrellas">★</button>').join("")+'</div>':
       '<span class="small">'+(student?"Solo puedes votar en tu curso.":"Entra con tu código para votar.")+'</span>')+
       '</div>'+teacherStats+'</article>';
     $("close-entry-dialog").addEventListener("click",()=>$("entry-dialog").close());
+    $("entry-favorite").addEventListener("click",()=>toggleFavorite(e.id));
     $("entry-dialog-content").querySelectorAll("[data-related-entry]").forEach(btn=>btn.addEventListener("click",()=>openEntry(btn.dataset.relatedEntry)));
     $("entry-dialog-content").querySelectorAll(".stars button").forEach(btn=>btn.addEventListener("click",()=>vote(btn.dataset.entry,Number(btn.dataset.rating),btn)));
     if(!$("entry-dialog").open) $("entry-dialog").showModal();
