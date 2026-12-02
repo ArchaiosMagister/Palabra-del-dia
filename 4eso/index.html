@@ -742,6 +742,23 @@
         <div id="admin-list" class="admin-list"><div class="empty">Cargando palabras…</div></div>
       </div>
     </details>
+    <details class="teacher-fold" id="draw-plan-manager">
+      <summary>Programación del sorteo</summary>
+      <div class="teacher-fold-content">
+        <p class="small">Reserva una palabra para una fecha, dale prioridad o exclúyela del sorteo condicionado. No se publicará automáticamente. La programación se guarda en este dispositivo; la revelación manual sigue disponible.</p>
+        <div class="admin-dictionary-tools">
+          <label>Palabra<select id="draw-plan-word"><option value="">Selecciona una palabra pendiente</option></select></label>
+          <label>Preferencia<select id="draw-plan-mode"><option value="normal">Normal</option><option value="priority">Prioritaria</option><option value="excluded">Excluir temporalmente</option></select></label>
+          <label>Reservar hasta<input type="date" id="draw-plan-date"></label>
+        </div>
+        <div class="teacher-word-actions">
+          <button type="button" class="primary" id="draw-plan-save" disabled>Guardar programación</button>
+          <button type="button" class="secondary" id="draw-plan-remove" disabled>Quitar programación</button>
+        </div>
+        <p id="draw-plan-status" class="small" role="status" aria-live="polite"></p>
+        <ul id="draw-plan-list"></ul>
+      </div>
+    </details>
     <details class="teacher-fold" id="word-metadata-manager">
       <summary>Temáticas y palabras emparentadas</summary>
       <div class="teacher-fold-content">
@@ -828,6 +845,14 @@
       <button id="projection-history-next" class="secondary" type="button" disabled>Siguiente →</button>
     </div>
     <div class="projection-controls">
+      <details class="projection-draw-options">
+        <summary>Opciones del sorteo</summary>
+        <div class="teacher-word-actions" style="justify-content:center;margin-top:8px">
+          <label>Modalidad <select id="projection-draw-mode"><option value="planned">Respetar programación</option><option value="unrestricted">Sin restricciones</option></select></label>
+          <label>Temática <select id="projection-draw-topic"><option value="">Cualquier temática</option></select></label>
+        </div>
+        <p id="projection-draw-info" class="small" aria-live="polite"></p>
+      </details>
       <button id="projection-random" type="button" class="primary" disabled>Revelar palabra al azar</button>
       <p id="projection-count" class="small" aria-live="polite"></p>
       <p id="projection-status" class="small" role="status" aria-live="polite"></p>
@@ -978,6 +1003,7 @@
       if(!isTeacher || revealInProgress) return;
       pendingWords=rows;
       renderPendingWords();
+      renderDrawEditor();
       updateProjectionControls();
     } catch(error) {
       if(!isTeacher) return;
@@ -1011,10 +1037,108 @@
       .sort((a,b)=>a.term.localeCompare(b.term,"es"));
   }
 
+  // Teacher-only plan, independent of server records and votes.
+  function validateDrawPlan(plan) {
+    if(!plan||plan.version!==1||!Array.isArray(plan.rows))throw new Error("Programación incompatible.");
+    const seen=new Set();
+    return {version:1,rows:plan.rows.map(r=>{
+      if(!r||typeof r.id!=="string"||!r.id||seen.has(r.id)||!["normal","priority","excluded"].includes(r.mode)
+        || !(r.date===""||validLectiveDate(r.date)) || (r.mode==="excluded"&&r.date!==""))
+        throw new Error("La programación contiene un registro inválido.");
+      seen.add(r.id);return {id:r.id,mode:r.mode,date:r.date};
+    }).sort((a,b)=>a.id.localeCompare(b.id))};
+  }
+  function drawPlanKey(course=SITE_COURSE_ID){return "palabra-draw-plan-v1:"+course;}
+  function readDrawPlan(course=SITE_COURSE_ID){
+    const raw=localStorage.getItem(drawPlanKey(course));
+    return raw===null?{version:1,rows:[]}:validateDrawPlan(JSON.parse(raw));
+  }
+  function chooseDrawPool(candidates,plan,mode,topic,topics,today) {
+    if(mode==="unrestricted")return candidates.slice();
+    const records=new Map(plan.rows.map(r=>[r.id,r]));
+    const tagged=new Set(topics.filter(r=>r.topic===topic).map(r=>r.course_word_id));
+    const eligible=candidates.filter(w=>{
+      const r=records.get(w.id);
+      return (!topic||tagged.has(w.id))&&r?.mode!=="excluded"&&(!r?.date||r.date<=today);
+    });
+    const reserved=eligible.filter(w=>records.get(w.id)?.date);
+    if(reserved.length){
+      const first=reserved.map(w=>records.get(w.id).date).sort()[0];
+      return reserved.filter(w=>records.get(w.id).date===first);
+    }
+    const priority=eligible.filter(w=>records.get(w.id)?.mode==="priority");
+    return priority.length?priority:eligible;
+  }
+  function renderDrawEditor(){
+    if(!isTeacher||!$("draw-plan-manager").open)return;
+    const source=$("draw-plan-word"),previous=source.value;
+    source.replaceChildren(new Option("Selecciona una palabra pendiente",""));
+    for(const word of pendingWords)source.add(new Option(plainWordText(word.term),word.id));
+    source.value=pendingWords.some(w=>w.id===previous)?previous:"";
+    let plan;
+    try{plan=readDrawPlan();}
+    catch(_){$("draw-plan-status").textContent="No se puede leer la programación. No se sobrescribirá.";plan=null;}
+    const r=plan?.rows.find(r=>r.id===source.value);
+    $("draw-plan-mode").value=r?.mode||"normal";
+    $("draw-plan-date").value=r?.date||"";
+    $("draw-plan-date").disabled=$("draw-plan-mode").value==="excluded";
+    $("draw-plan-save").disabled=!plan||!source.value||revealInProgress||dictionaryBackupBusy;
+    $("draw-plan-remove").disabled=!plan||!r||revealInProgress||dictionaryBackupBusy;
+    const list=$("draw-plan-list");list.replaceChildren();
+    if(!plan)return;
+    const names=new Map(pendingWords.map(w=>[w.id,plainWordText(w.term)]));
+    for(const row of plan.rows){
+      if(!names.has(row.id))continue;
+      const item=document.createElement("li");
+      item.textContent=names.get(row.id)+" — "+[row.mode==="excluded"?"Excluida":row.mode==="priority"?"Prioritaria":"Programada",row.date].filter(Boolean).join(" · ");
+      list.append(item);
+    }
+  }
+  function saveDrawPlan(remove=false){
+    if(!isTeacher||!currentUser||revealInProgress||dictionaryBackupBusy)return;
+    const id=$("draw-plan-word").value;
+    if(!pendingWords.some(w=>w.id===id))return;
+    try{
+      const current=readDrawPlan(),mode=$("draw-plan-mode").value,date=mode==="excluded"?"":$("draw-plan-date").value;
+      const rows=current.rows.filter(r=>r.id!==id);
+      if(!remove&&(mode!=="normal"||date))rows.push({id,mode,date});
+      const next=validateDrawPlan({version:1,rows});
+      localStorage.setItem(drawPlanKey(),JSON.stringify(next));
+      $("draw-plan-status").textContent=remove?"Programación retirada.":"Programación guardada en este dispositivo.";
+      renderDrawEditor();updateProjectionControls();
+    }catch(_){$("draw-plan-status").textContent="No se pudo guardar. No se ha modificado el diccionario.";}
+  }
+  function drawTopicOptions(){
+    const select=$("projection-draw-topic"),previous=select.value;
+    const available=WORD_TOPICS.filter(topic=>metadataTopics.some(r=>r.topic===topic&&pendingWords.some(w=>w.id===r.course_word_id)));
+    select.replaceChildren(new Option("Cualquier temática",""));
+    for(const topic of available)select.add(new Option(topic,topic));
+    if(previous&&!available.includes(previous))select.add(new Option(previous+" (sin candidatas)",previous));
+    select.value=previous;
+    select.disabled=revealInProgress||$("projection-draw-mode").value==="unrestricted";
+  }
+  async function selectDrawCandidates(candidates){
+    const mode=$("projection-draw-mode").value,topic=$("projection-draw-topic").value;
+    if(mode==="unrestricted")return candidates.slice();
+    const plan=readDrawPlan();
+    const topics=topic?await readMetadataRows("course_word_topics","course_word_id,topic",["course_word_id","topic"],SITE_COURSE_ID):[];
+    return chooseDrawPool(candidates,plan,mode,topic,topics,lectiveToday());
+  }
+
   function updateProjectionControls() {
     const button=$("projection-random");
     const count=pendingWords.length;
-    button.disabled=!isTeacher || revealInProgress || count===0;
+    let pool=[];
+    $("projection-draw-mode").disabled=revealInProgress;
+    drawTopicOptions();
+    const info=$("projection-draw-info");
+    try{
+      const mode=$("projection-draw-mode").value,topic=$("projection-draw-topic").value;
+      if(mode==="planned"&&topic&&!metadataReady)throw new Error("No se pudo comprobar la temática.");
+      pool=chooseDrawPool(pendingWords,mode==="unrestricted"?{rows:[]}:readDrawPlan(),mode,topic,metadataTopics,lectiveToday());
+      info.textContent=pool.length+" candidatas de "+count+(pool.length===0&&count?" · Revisa la programación o la temática.":".");
+    }catch(_){info.textContent="No se pudo comprobar la programación. El sorteo condicionado está desactivado.";}
+    button.disabled=!isTeacher || revealInProgress || pool.length===0;
     $("projection-count").textContent=count===0
       ? "No quedan palabras pendientes para revelar."
       : count+" "+(count===1?"palabra pendiente":"palabras pendientes")+".";
@@ -1195,7 +1319,7 @@
     $("projection-history-next").disabled=true;
     $("projection-random").disabled=true;
     if(!dialog.open) dialog.showModal();
-    await Promise.allSettled([loadLastExplainedForProjection(),loadPendingWords()]);
+    await Promise.allSettled([loadLastExplainedForProjection(),loadPendingWords(),loadWordMetadata()]);
     if(isTeacher && dialog.open) updateProjectionControls();
   }
 
@@ -1218,7 +1342,13 @@
         status.textContent="Todas las palabras de este curso están explicadas.";
         return;
       }
-      const word=candidates[randomPendingIndex(candidates.length)];
+      const eligible=await selectDrawCandidates(candidates);
+      if(!isTeacher||!currentUser||!$("presentation-dialog").open)return;
+      if(!eligible.length){
+        status.textContent="Ninguna palabra cumple las condiciones del sorteo.";
+        return;
+      }
+      const word=eligible[randomPendingIndex(eligible.length)];
       const container=$("projection-word");
       container.innerHTML=pendingCardMarkup(word,false);
       setProjectionSlide(null);
@@ -1653,6 +1783,16 @@
     $("search").addEventListener("input", renderEntries);
     $("word-sort").addEventListener("change", renderEntries);
     $("topic-filter").addEventListener("change",renderEntries);
+    $("projection-draw-mode").addEventListener("change",updateProjectionControls);
+    $("projection-draw-topic").addEventListener("change",updateProjectionControls);
+    $("draw-plan-manager").addEventListener("toggle",()=>{if(isTeacher&&$("draw-plan-manager").open)void loadPendingWords();});
+    $("draw-plan-word").addEventListener("change",renderDrawEditor);
+    $("draw-plan-mode").addEventListener("change",()=>{
+      const excluded=$("draw-plan-mode").value==="excluded";
+      $("draw-plan-date").disabled=excluded;if(excluded)$("draw-plan-date").value="";
+    });
+    $("draw-plan-save").addEventListener("click",()=>saveDrawPlan(false));
+    $("draw-plan-remove").addEventListener("click",()=>saveDrawPlan(true));
     $("word-metadata-manager").addEventListener("toggle",async()=>{
       if(!isTeacher||!$("word-metadata-manager").open)return;
       await loadAdminEntries();
@@ -1834,6 +1974,7 @@
     select.value=available.includes(previous)?previous:"";
     $("topic-filter-label").classList.toggle("hidden",!metadataReady||!available.length);
     renderMetadataEditor();
+    if(isTeacher&&$("presentation-dialog").open)updateProjectionControls();
     return metadataReady;
   }
   function renderMetadataEditor() {
@@ -1989,6 +2130,11 @@
     if(!isTeacher) {
       resetLective();
       pendingWords=[];
+      $("draw-plan-manager").open=false;
+      $("draw-plan-word").replaceChildren(new Option("Selecciona una palabra pendiente",""));
+      $("draw-plan-list").replaceChildren();$("draw-plan-status").textContent="";
+      $("draw-plan-date").value="";$("draw-plan-mode").value="normal";
+      $("projection-draw-mode").value="planned";$("projection-draw-topic").replaceChildren(new Option("Cualquier temática",""));
       adminWordRows.clear();
       metadataGeneration++;metadataReady=false;metadataTopics=[];metadataRelations=[];
       $("word-metadata-manager").open=false;
@@ -2271,17 +2417,20 @@
     $("dictionary-backup-input").disabled=true;
     status.textContent="Leyendo y comprobando todas las fichas…";
     try {
+      const firstPlan=readDrawPlan(course);
       const first=await readDictionaryBackup(course,userId);
       const firstMeta=await readBackupMetadata(course,userId);
       const second=await readDictionaryBackup(course,userId);
       const secondMeta=await readBackupMetadata(course,userId);
-      if(JSON.stringify(first)!==JSON.stringify(second)||JSON.stringify(firstMeta)!==JSON.stringify(secondMeta))
+      const secondPlan=readDrawPlan(course);
+      if(JSON.stringify(first)!==JSON.stringify(second)||JSON.stringify(firstMeta)!==JSON.stringify(secondMeta)||JSON.stringify(firstPlan)!==JSON.stringify(secondPlan))
         throw new Error("El diccionario ha cambiado. Vuelve a exportar.");
       if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
       const createdAt=new Date().toISOString();
       const backup={format:"palabra-del-dia-dictionary",version:secondMeta?2:1,created_at:createdAt,course_id:course,
         course_name:selectedCourseName(),count:second.length,rows:second};
       if(secondMeta)backup.metadata=validateBackupMetadata(secondMeta,second);
+      backup.planning=secondPlan;
       const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}));
       const link=document.createElement("a");
       link.href=url;
@@ -2385,6 +2534,7 @@
       const raw=JSON.parse(await file.text());
       const saved=validateDictionaryBackup(raw,course);
       const savedMeta=raw.version===2?validateBackupMetadata(raw.metadata,saved):null;
+      const savedPlan=raw.planning===undefined?null:validateDrawPlan(raw.planning);
       const live=await readDictionaryBackup(course,userId);
       const liveMeta=savedMeta?await readBackupMetadata(course,userId):null;
       const verified=await readDictionaryBackup(course,userId);
@@ -2399,6 +2549,11 @@
           const diff=compareBackupMetadata(savedMeta,validateBackupMetadata(verifiedMeta,verified));
           note.textContent="Temáticas: "+diff.topics.missing+" ausentes, "+diff.topics.added+" solo en la web. Vínculos: "+diff.relations.missing+" ausentes, "+diff.relations.added+" solo en la web.";
         }
+        $("dictionary-backup-comparison").append(note);
+      }
+      if(savedPlan){
+        const local=readDrawPlan(course),note=document.createElement("p");
+        note.textContent="Programación local: "+(JSON.stringify(savedPlan)===JSON.stringify(local)?"idéntica a la copia.":"hay diferencias con la copia; no se han aplicado.");
         $("dictionary-backup-comparison").append(note);
       }
       status.textContent="Comparación terminada. No se ha modificado ningún dato.";

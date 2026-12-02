@@ -8,3 +8,6 @@ La función de alta existente genera nuevos identificadores. No se debe usar par
 
 ## Versión 2 de las copias (candidata)
 Cuando están instaladas ambas tablas de metadatos, la exportación incluye también las temáticas y relaciones recíprocas por identificador original. La comparación acepta las versiones 1 y 2. Solo se exporta la versión 1 cuando ambas tablas aún no existen; otros fallos de lectura abortan la exportación. La migración de metadatos sigue sin aplicar en producción y debe probarse con los roles reales y una copia de la base antes de publicar.
+
+## Programación local del sorteo
+El plan se guarda aparte por curso en localStorage, no modifica registros del servidor ni dispara publicaciones. La copia del diccionario añade un campo opcional `planning` (versión interna 1) y el comparador informa de diferencias sin aplicar cambios. Las reservas futuras y exclusiones quedan fuera del sorteo condicionado; las reservas vencidas o del día prevalecen (primero la más antigua), y luego las prioridades. El modo sin restricciones permite ignorar explícitamente el plan. La fecha se interpreta en Europe/Madrid. No sincroniza entre dispositivos ni reemplaza un calendario lectivo de AppNotas.

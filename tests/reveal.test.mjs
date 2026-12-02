@@ -273,7 +273,7 @@ for (const {name,file} of sites) {
       "fetchPendingCandidates","randomPendingIndex","pendingCardMarkup",
       "updateWordPublication","projectionExplanationMarkup","document","window",
       "requestAnimationFrame","syncPublicationChange","loadPendingWords","updateProjectionControls","fitProjectionCard",
-      "updateProjectionHistoryControls","projectionHistoryNeedsRefresh","projectionHistoryIndex","setProjectionSlide"
+      "updateProjectionHistoryControls","projectionHistoryNeedsRefresh","projectionHistoryIndex","setProjectionSlide","selectDrawCandidates"
     ];
     const factory=new Function(...dependencies,code+"return revealRandomPendingWord;");
     const build=(teacher=true,candidates=[{id:"A",term:"A"},{id:"B",term:"B"}])=>
@@ -287,7 +287,7 @@ for (const {name,file} of sites) {
         async options=>{calls.push(["sync",options])},
         async()=>{calls.push("reload-pending")},
         ()=>{calls.push("update-controls")},()=>{calls.push("fit")},
-        ()=>{},false,0,()=>{});
+        ()=>{},false,0,()=>{},async candidates=>candidates);
     await build()();
     assert.deepEqual(calls.slice(0,4),["fetch",["choose",2],["front","B"],["publish","B",true]]);
     assert.ok(calls.some(x=>Array.isArray(x)&&x[0]==="flip"));
