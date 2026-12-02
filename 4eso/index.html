@@ -1863,7 +1863,7 @@
       add("Vínculo: "+plainWordText(word.term),()=>void mutateMetadata("relation",false,word.id,source.value));
   }
   async function mutateMetadata(kind,insert,value,id) {
-    if(!isTeacher||!currentUser||!metadataReady||metadataBusy||!adminWordRows.has(id))return;
+    if(!isTeacher||!currentUser||!metadataReady||metadataBusy||dictionaryBackupBusy||!adminWordRows.has(id))return;
     if(kind==="topic"&&!WORD_TOPICS.includes(value))return;
     if(kind==="relation"&&(!adminWordRows.has(value)||value===id))return;
     if(kind!=="topic"&&kind!=="relation")return;
@@ -2221,6 +2221,43 @@
     }
     return rows;
   }
+  async function readBackupMetadata(course,userId) {
+    if(!isTeacher||currentUser?.id!==userId||selectedCourse!==course) throw new Error("La sesión o el curso han cambiado.");
+    const results=await Promise.allSettled([
+      readMetadataRows("course_word_topics","course_word_id,topic",["course_word_id","topic"],course),
+      readMetadataRows("course_word_relations","left_id,right_id",["left_id","right_id"],course)
+    ]);
+    // Only the known schema-not-installed case allows the old v1 format.
+    const absent=r=>r.status==="rejected"&&["42P01","PGRST205"].includes(r.reason?.code);
+    if(results.every(absent)) return null;
+    if(results.some(r=>r.status!=="fulfilled"))throw new Error("No se pudieron leer todos los metadatos.");
+    if(!isTeacher||currentUser?.id!==userId||selectedCourse!==course) throw new Error("La sesión o el curso han cambiado.");
+    return {topics:results[0].value,relations:results[1].value};
+  }
+  function validateBackupMetadata(metadata,rows) {
+    if(!metadata||!Array.isArray(metadata.topics)||!Array.isArray(metadata.relations))throw new Error("Metadatos incompletos.");
+    const ids=new Set(rows.map(r=>r.id)),seen=new Set();
+    const topics=metadata.topics.map(r=>{
+      if(!r||!ids.has(r.course_word_id)||!WORD_TOPICS.includes(r.topic))throw new Error("Temática inválida.");
+      const key=JSON.stringify([r.course_word_id,r.topic]);if(seen.has(key))throw new Error("Temática duplicada.");seen.add(key);
+      return {course_word_id:r.course_word_id,topic:r.topic};
+    });
+    seen.clear();
+    const relations=metadata.relations.map(r=>{
+      if(!r||!ids.has(r.left_id)||!ids.has(r.right_id)||r.left_id>=r.right_id)throw new Error("Vínculo inválido.");
+      const key=JSON.stringify([r.left_id,r.right_id]);if(seen.has(key))throw new Error("Vínculo duplicado.");seen.add(key);
+      return {left_id:r.left_id,right_id:r.right_id};
+    });
+    return {topics,relations};
+  }
+  function compareBackupMetadata(saved,live) {
+    const diff=(a,b,key)=>{
+      const x=new Set(a.map(key)),y=new Set(b.map(key));
+      return {missing:[...x].filter(k=>!y.has(k)).length,added:[...y].filter(k=>!x.has(k)).length};
+    };
+    return {topics:diff(saved.topics,live.topics,r=>JSON.stringify([r.course_word_id,r.topic])),
+      relations:diff(saved.relations,live.relations,r=>JSON.stringify([r.left_id,r.right_id]))};
+  }
   async function exportDictionaryBackup() {
     if(!isTeacher || !currentUser || dictionaryBackupBusy) return;
     if(teacherWordDirty() || teacherWordSaving || photoLoading) {
@@ -2234,13 +2271,16 @@
     status.textContent="Leyendo y comprobando todas las fichas…";
     try {
       const first=await readDictionaryBackup(course,userId);
+      const firstMeta=await readBackupMetadata(course,userId);
       const second=await readDictionaryBackup(course,userId);
-      if(JSON.stringify(first)!==JSON.stringify(second))
+      const secondMeta=await readBackupMetadata(course,userId);
+      if(JSON.stringify(first)!==JSON.stringify(second)||JSON.stringify(firstMeta)!==JSON.stringify(secondMeta))
         throw new Error("El diccionario ha cambiado. Vuelve a exportar.");
       if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
       const createdAt=new Date().toISOString();
-      const backup={format:"palabra-del-dia-dictionary",version:1,created_at:createdAt,course_id:course,
+      const backup={format:"palabra-del-dia-dictionary",version:secondMeta?2:1,created_at:createdAt,course_id:course,
         course_name:selectedCourseName(),count:second.length,rows:second};
+      if(secondMeta)backup.metadata=validateBackupMetadata(secondMeta,second);
       const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}));
       const link=document.createElement("a");
       link.href=url;
@@ -2263,7 +2303,7 @@
 
   // Import is a dry run: a backup is never treated as authority to overwrite live records.
   function validateDictionaryBackup(backup,course) {
-    if(!backup || backup.format!=="palabra-del-dia-dictionary" || backup.version!==1
+    if(!backup || backup.format!=="palabra-del-dia-dictionary" || ![1,2].includes(backup.version)
       || backup.course_id!==course || !Array.isArray(backup.rows)
       || !Number.isSafeInteger(backup.count) || backup.count!==backup.rows.length)
       throw new Error("Formato, curso o número de fichas incorrectos.");
@@ -2341,12 +2381,25 @@
     status.textContent="Comprobando copia y diccionario actual…";
     try{
       if(file.size>256*1024*1024) throw new Error("El archivo supera el límite de 256 MB.");
-      const saved=validateDictionaryBackup(JSON.parse(await file.text()),course);
+      const raw=JSON.parse(await file.text());
+      const saved=validateDictionaryBackup(raw,course);
+      const savedMeta=raw.version===2?validateBackupMetadata(raw.metadata,saved):null;
       const live=await readDictionaryBackup(course,userId);
+      const liveMeta=savedMeta?await readBackupMetadata(course,userId):null;
       const verified=await readDictionaryBackup(course,userId);
-      if(JSON.stringify(live)!==JSON.stringify(verified)) throw new Error("El diccionario ha cambiado. Repite la comprobación.");
+      const verifiedMeta=savedMeta?await readBackupMetadata(course,userId):null;
+      if(JSON.stringify(live)!==JSON.stringify(verified)||JSON.stringify(liveMeta)!==JSON.stringify(verifiedMeta)) throw new Error("El diccionario ha cambiado. Repite la comprobación.");
       if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
       renderDictionaryComparison(compareDictionaryBackup(saved,verified));
+      if(savedMeta){
+        const note=document.createElement("p");
+        if(!verifiedMeta)note.textContent="Metadatos de la copia: no disponibles en la base actual.";
+        else{
+          const diff=compareBackupMetadata(savedMeta,validateBackupMetadata(verifiedMeta,verified));
+          note.textContent="Temáticas: "+diff.topics.missing+" ausentes, "+diff.topics.added+" solo en la web. Vínculos: "+diff.relations.missing+" ausentes, "+diff.relations.added+" solo en la web.";
+        }
+        $("dictionary-backup-comparison").append(note);
+      }
       status.textContent="Comparación terminada. No se ha modificado ningún dato.";
     }catch(error){
       if(isTeacher && currentUser?.id===userId && selectedCourse===course)
@@ -2374,6 +2427,7 @@
     adminWordRows=new Map(rows.map(row=>[row.id,row]));
     adminListStatus="ready";
     renderAdminEntries();
+    renderMetadataEditor();
     if($("lective-calendar").open) void refreshLective();
   }
 

@@ -23,3 +23,16 @@ test("Metadata schema is additive, restrictive and grants no original table writ
   assert.match(sql,/CHECK\(left_id < right_id\)/);
   assert.doesNotMatch(sql,/SECURITY DEFINER/);
 });
+
+for(const site of ["index.html","4eso/index.html"]){
+  const html=fs.readFileSync(path.join(root,site),"utf8");
+  const source=html.slice(html.indexOf("function validateBackupMetadata("),html.indexOf("async function exportDictionaryBackup("));
+  const {validate,compare}=new Function("WORD_TOPICS",source+"return {validate:validateBackupMetadata,compare:compareBackupMetadata};")(["Historia"]);
+  test(site+": v2 metadata backup is lossless and rejects broken references",()=>{
+    const rows=[{id:"a"},{id:"b"}],meta={topics:[{course_word_id:"a",topic:"Historia"}],relations:[{left_id:"a",right_id:"b"}]};
+    assert.deepEqual(validate(meta,rows),meta);
+    assert.throws(()=>validate(meta,[{id:"a"}]));
+    assert.throws(()=>validate({...meta,topics:[...meta.topics,...meta.topics]},rows));
+    assert.deepEqual(compare(meta,{topics:[],relations:meta.relations}),{topics:{missing:1,added:0},relations:{missing:0,added:0}});
+  });
+}

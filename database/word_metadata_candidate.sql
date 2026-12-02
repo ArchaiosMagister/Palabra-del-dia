@@ -22,9 +22,12 @@ ALTER TABLE public.course_word_relations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.course_word_topics,public.course_word_relations FROM PUBLIC,anon,authenticated;
 GRANT SELECT ON public.course_word_topics,public.course_word_relations TO anon,authenticated;
 GRANT INSERT,DELETE ON public.course_word_topics,public.course_word_relations TO authenticated;
-CREATE POLICY topics_read ON public.course_word_topics FOR SELECT TO anon,authenticated USING (
-  EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=course_word_id AND cw.course_id=course_word_topics.course_id
-    AND (cw.explained IS TRUE OR EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))))
+CREATE POLICY topics_read_published ON public.course_word_topics FOR SELECT TO anon,authenticated USING (
+  EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=course_word_id AND cw.course_id=course_word_topics.course_id AND cw.explained IS TRUE)
+);
+CREATE POLICY topics_read_teacher ON public.course_word_topics FOR SELECT TO authenticated USING (
+  EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))
+  AND EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=course_word_id AND cw.course_id=course_word_topics.course_id)
 );
 CREATE POLICY topics_insert ON public.course_word_topics FOR INSERT TO authenticated WITH CHECK (
   EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))
@@ -33,11 +36,14 @@ CREATE POLICY topics_insert ON public.course_word_topics FOR INSERT TO authentic
 CREATE POLICY topics_delete ON public.course_word_topics FOR DELETE TO authenticated USING (
   EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))
 );
-CREATE POLICY relations_read ON public.course_word_relations FOR SELECT TO anon,authenticated USING (
-  EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=left_id AND cw.course_id=course_word_relations.course_id
-    AND (cw.explained IS TRUE OR EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))))
-  AND EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=right_id AND cw.course_id=course_word_relations.course_id
-    AND (cw.explained IS TRUE OR EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))))
+CREATE POLICY relations_read_published ON public.course_word_relations FOR SELECT TO anon,authenticated USING (
+  EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=left_id AND cw.course_id=course_word_relations.course_id AND cw.explained IS TRUE)
+  AND EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=right_id AND cw.course_id=course_word_relations.course_id AND cw.explained IS TRUE)
+);
+CREATE POLICY relations_read_teacher ON public.course_word_relations FOR SELECT TO authenticated USING (
+  EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))
+  AND EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=left_id AND cw.course_id=course_word_relations.course_id)
+  AND EXISTS (SELECT 1 FROM public.course_words cw WHERE cw.id=right_id AND cw.course_id=course_word_relations.course_id)
 );
 CREATE POLICY relations_insert ON public.course_word_relations FOR INSERT TO authenticated WITH CHECK (
   EXISTS (SELECT 1 FROM public.teacher_admins ta WHERE ta.auth_user_id=(SELECT auth.uid()))
