@@ -1,5 +1,5 @@
 // Cache only the public app shell. Never cache Supabase responses, QR credentials or authenticated API data.
-const CACHE = "palabra-shell-4eso-v10";
+const CACHE = "palabra-shell-4eso-v11";
 const SHELL = ["./", "./manifest.webmanifest", "./pwa-icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -9,8 +9,14 @@ self.addEventListener("activate", event => {
 });
 self.addEventListener("fetch", event => {
   const req = event.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
-  if (req.mode === "navigate") {
-    event.respondWith(fetch(req).catch(() => caches.match("./")));
+  const url = new URL(req.url);
+  const scope = new URL(self.registration.scope);
+  const index = new URL("index.html", scope);
+  if (req.method !== "GET" || url.origin !== scope.origin) return;
+  if (req.mode === "navigate" && (url.pathname === scope.pathname || url.pathname === index.pathname)) {
+    event.respondWith(fetch(req).catch(async () => {
+      const cache = await caches.open(CACHE);
+      return (await cache.match(scope.href)) || Response.error();
+    }));
   }
 });
