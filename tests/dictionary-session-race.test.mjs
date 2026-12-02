@@ -29,3 +29,25 @@ for(const site of ["index.html","4eso/index.html"]){
     assert.deepEqual(harness.snapshot().myVotes,[["new",5]]);
   });
 }
+
+for(const site of ["index.html","4eso/index.html"]){
+  const html=fs.readFileSync(path.join(root,site),"utf8");
+  const source=html.slice(html.indexOf("let dictionaryLoadGeneration="),html.indexOf("async function checkStudentLink("));
+  test(site+": routine refresh keeps the current dictionary available, and failure removes stale data",async()=>{
+    const reads=[],nodes=new Map();
+    const $=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:"",dataset:{},open:false,close(){this.open=false;}});return nodes.get(id)};
+    const client={from(table){return {select(){return this},eq(){return this},then(resolve){reads.push({table,resolve});}}}};
+    const harness=new Function("$","client","console",
+      'let selectedCourse="A",currentUser={id:"first"},student=null,isTeacher=false,entries=[],myVotes=new Map(),reviewDeck=[]; const selectedCourseName=()=>"Curso"; const renderEntries=()=>{}; const renderPersonalRanking=()=>{}; const loadWordMetadata=async()=>true; const stopReview=()=>{reviewDeck=[]};'+source+
+      'return {load:loadEntries,snapshot:()=>({entries,state:dictionaryReadState})};')($,client,{warn(){}});
+    const first=harness.load();await Promise.resolve();
+    reads[0].resolve({data:[{id:"a",words:{term:"A"}}],error:null});
+    assert.equal(await first,true);
+    const refresh=harness.load();await Promise.resolve();
+    assert.equal(harness.snapshot().state,"ready");
+    assert.equal(harness.snapshot().entries[0].id,"a");
+    reads[1].resolve({data:null,error:{message:"offline"}});
+    assert.equal(await refresh,false);
+    assert.deepEqual(harness.snapshot(),{entries:[],state:"error"});
+  });
+}

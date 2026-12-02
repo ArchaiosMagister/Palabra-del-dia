@@ -2065,6 +2065,7 @@
       if(error)throw error;
       if(!isTeacher||currentUser?.id!==user||selectedCourse!==course)return;
       const ready=await loadWordMetadata();
+      if(!isTeacher||currentUser?.id!==user||selectedCourse!==course)return;
       status.textContent=ready?"Metadatos guardados.":"Guardados; no se pudo actualizar la vista.";
       renderEntries();
     }catch(error){
@@ -2079,15 +2080,21 @@
       (related.length?'<div class="entry-label">Palabras emparentadas</div><div class="teacher-word-actions">'+related.map(word=>'<button type="button" class="secondary" data-related-entry="'+escapeHtml(word.id)+'">'+formatTerm(word.term)+'</button>').join("")+'</div>':'');
   }
 
-  let dictionaryLoadGeneration=0,dictionaryReadState="idle";
+  let dictionaryLoadGeneration=0,dictionaryReadState="idle",dictionaryLoadedOwner=null;
   async function loadEntries() {
     const generation=++dictionaryLoadGeneration,course=selectedCourse,user=currentUser?.id,studentId=student?.id,teacher=isTeacher;
     const valid=()=>generation===dictionaryLoadGeneration&&course===selectedCourse&&user===currentUser?.id&&studentId===student?.id&&teacher===isTeacher;
-    dictionaryReadState="loading";
-    $("cards").innerHTML='<div class="empty">Cargando las fichas…</div>';
+    const owner=JSON.stringify([course,user,studentId,teacher]);
+    if(dictionaryReadState!=="ready"||dictionaryLoadedOwner!==owner){
+      dictionaryReadState="loading";
+      entries=[];myVotes=new Map();
+      if($("entry-dialog").open)$("entry-dialog").close();
+      if(reviewDeck.length)stopReview();
+      renderEntries();renderPersonalRanking();
+    }
     const fail=()=>{
       if(!valid())return false;
-      dictionaryReadState="error";
+      dictionaryReadState="error";dictionaryLoadedOwner=null;
       entries=[];myVotes=new Map();
       if($("entry-dialog").open)$("entry-dialog").close();
       if(reviewDeck.length)stopReview();
@@ -2113,7 +2120,7 @@
       if(reviewDeck.some(w=>!entries.some(e=>e.id===w.id)))stopReview();
       $("course-select").value=course;
       $("course-caption").textContent="Curso académico "+selectedCourseName()+".";
-      dictionaryReadState="ready";
+      dictionaryReadState="ready";dictionaryLoadedOwner=owner;
       await loadWordMetadata();
       if(!valid())return false;
       renderEntries();renderPersonalRanking();
@@ -3052,6 +3059,9 @@
   }
 
   async function logout() {
+    if(isTeacher && (dictionaryBackupBusy||metadataBusy||revealInProgress)){
+      showNotice("Hay una operación del diccionario en curso. Comprueba su resultado antes de cerrar sesión.");return;
+    }
     if(isTeacher && !canLeaveTeacherWordEditor()) return;
     const buttons=[$("logout"),$("teacher-logout")];
     buttons.forEach(button=>button.disabled=true);
@@ -3059,7 +3069,7 @@
       const {error}=await client.auth.signOut();
       if(error) throw error;
       student=null; currentUser=null; isTeacher=false; myVotes.clear();dictionaryLoadGeneration++;
-      dictionaryReadState="loading";
+      dictionaryReadState="loading";dictionaryLoadedOwner=null;
       projectionHistoryGeneration++;
       projectionHistory=[]; projectionHistoryIndex=0; projectionHistoryTotal=null;
       projectionHistoryHasMore=false; projectionHistoryNeedsRefresh=false; projectionHistoryLoading=false;
@@ -3298,6 +3308,8 @@
   function renderEntries() {
     if(dictionaryReadState==="loading"||dictionaryReadState==="error"){
       $("cards").innerHTML='<div class="empty">'+(dictionaryReadState==="loading"?"Cargando las fichas…":"No se han podido cargar las fichas. Actualiza la página o comprueba tu conexión.")+'</div>';
+      $("unvoted-list").replaceChildren();$("unvoted-count").textContent="";
+      updateFavoriteControls();
       return;
     }
     renderUnvotedWords();

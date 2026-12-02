@@ -22,3 +22,5 @@ La comprobación automática `database-recovery` usa PostgreSQL 17 en un contene
 
 ## Auditoría de concurrencia y datos locales
 Las lecturas de diccionario y pendientes descartan las respuestas que pertenecen a una sesión o generación anterior. Una lectura fallida no vuelve a mostrar fichas potencialmente desactualizadas; no elimina datos del servidor. El repaso no sobrescribe almacenamiento local malformado. Las fichas ausentes con títulos o UUID de palabra duplicados dentro de la propia copia se consideran conflictos y no se ofrecen para recuperación.
+
+Las actualizaciones periódicas conservan la vista disponible mientras la sesión y el curso no cambian. Si falla la consulta, se ocultan los datos desactualizados únicamente de la pantalla. Las operaciones de restauración, metadatos o publicación en curso impiden cerrar la sesión desde la interfaz, hasta conocer su resultado.
