@@ -794,6 +794,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await studentContext.close();
     }
     // Real-browser annual transition across both subjects, using an isolated mock.
+    // Seed a vote on a still-published word: earlier regression votes were intentionally unpublished.
+    for(const s of sites)db.votes.set(s.name+"-prior",4);
     const before=JSON.stringify(sites.map(s=>db.state.byCourse.get(s.course))),beforeVotes=JSON.stringify([...db.votes]);
     const setup=async(role,site)=>{
       const ctx=await browser.newContext(),page=await ctx.newPage();
