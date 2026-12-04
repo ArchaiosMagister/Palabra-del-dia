@@ -15,6 +15,6 @@ test("Build-time generator propagates ordinary changes but refuses ambiguous cou
   const html=read("index.html"),worker=read("sw.js");
   const modified=html.replace("</footer>","<!-- parity-test --></footer>");
   assert.ok(generateESO(modified,worker)["4eso/index.html"].includes("<!-- parity-test -->"));
-  assert.throws(()=>generateESO(html.replace('const SITE_COURSE_ID = COURSE_ID_2026;','const SITE_COURSE_ID = null;'),worker),/override/);
+  assert.throws(()=>generateESO(html.replace('const LEGACY_COURSE_ID = COURSE_ID_2026;','const LEGACY_COURSE_ID = null;'),worker),/override/);
   assert.throws(()=>generateESO(html,worker.replaceAll("palabra-shell-bach-","foreign-")),/namespace/);
 });
