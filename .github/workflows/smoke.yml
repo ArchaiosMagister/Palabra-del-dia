@@ -71,7 +71,7 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          for file in tests/sql/recovery-fixture.sql database/word_metadata_candidate.sql database/teacher_dictionary_recovery_candidate.sql tests/sql/recovery-regression.sql tests/sql/academic-year-fixture.sql database/academic_year_candidate.sql tests/sql/academic-year-regression.sql; do
+          for file in tests/sql/recovery-fixture.sql database/word_metadata_candidate.sql database/teacher_dictionary_recovery_candidate.sql tests/sql/recovery-regression.sql tests/sql/academic-year-fixture.sql database/academic_year_candidate.sql tests/sql/academic-year-regression.sql tests/sql/academic-activation-fixture.sql database/academic_activation_candidate.sql tests/sql/academic-activation-regression.sql; do
             echo "Validando $file"
             docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d recovery_test < "$file"
           done
