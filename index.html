@@ -546,6 +546,7 @@
 </header>
 <main class="wrap">
   <div id="notice" class="status hidden" role="status"></div>
+  <div id="academic-archive-note" class="status hidden" role="status"></div>
   <section id="dictionary">
     <p class="intro-description">Esta página reúne las palabras y expresiones del día explicadas en clase de Latín y Griego. Puedes consultarlas cuando quieras, poner a prueba lo que recuerdas con el modo repaso y proponer nuevas palabras o expresiones para trabajarlas en clase.</p>
     <section id="login-panel" class="login">
@@ -670,6 +671,27 @@
         <p id="teacher-login-message" class="small" style="margin-top:10px" aria-live="polite"></p>
       </div>
     </section>
+  <section id="academic-admin" class="teacher-admin hidden">
+    <details class="teacher-fold" id="academic-manager">
+      <summary>Cursos académicos</summary>
+      <div class="teacher-fold-content">
+        <p class="small">Prepara las dos asignaturas juntas. Se copian fichas, fotografías, temáticas y relaciones; no alumnos, votos ni calendario. El curso vigente sigue funcionando hasta confirmar la activación.</p>
+        <div id="academic-year-list" aria-live="polite"></div>
+        <div class="teacher-word-actions">
+          <button type="button" class="secondary" id="academic-refresh-list">Actualizar lista</button>
+          <button type="button" class="primary hidden" id="academic-prepare" disabled>Preparar curso siguiente</button>
+          <button type="button" class="secondary hidden" id="academic-refresh-prepared">Actualizar preparación</button>
+          <button type="button" class="primary hidden" id="academic-activate">Activar curso preparado</button>
+        </div>
+        <p id="academic-status" role="status" aria-live="polite" class="small"></p>
+        <div id="academic-preview" class="hidden"></div>
+        <div class="teacher-word-actions hidden" id="academic-confirm-actions">
+          <button type="button" class="secondary" id="academic-cancel">Cancelar</button>
+          <button type="button" class="primary" id="academic-confirm">Confirmar</button>
+        </div>
+      </div>
+    </details>
+  </section>
   <section id="teacher-admin" class="teacher-admin hidden">
     <div class="teacher-visits" aria-label="Contador de visitas de esta web">
       <div>
@@ -890,7 +912,8 @@
   const SUPABASE_URL = "https://rzjemisvaaqpnvvgfntl.supabase.co";
   const SUPABASE_KEY = "sb_publishable_x4KEF3M2CmSXCPG6XhZ0jw_WSmd58YO";
   const COURSE_ID_2026 = "ec7e0b88-8304-4115-aa8d-fd703ac2b7ea";
-  const SITE_COURSE_ID = COURSE_ID_2026;
+  const LEGACY_COURSE_ID = COURSE_ID_2026;
+  let SITE_COURSE_ID = LEGACY_COURSE_ID;
   const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   let courses = [], entries = [], rankings = [], student = null, currentUser = null, myVotes = new Map(), isTeacher = false;
   let selectedCourse = null, activeTab = "dictionary";
@@ -1023,7 +1046,7 @@
 
   let pendingLoadGeneration=0;
   async function loadPendingWords() {
-    if(!isTeacher || !currentUser || revealInProgress) return;
+    if(!isTeacher || !currentUser || revealInProgress || !academicWritable()) return;
     const generation=++pendingLoadGeneration,user=currentUser.id;
     const valid=()=>isTeacher&&currentUser?.id===user&&generation===pendingLoadGeneration&&!revealInProgress;
     try {
@@ -1344,7 +1367,7 @@
   }
 
   async function openProjectionMode() {
-    if(!isTeacher || !currentUser || revealInProgress) return;
+    if(!isTeacher || !currentUser || revealInProgress || !academicWritable()) return;
     const dialog=$("presentation-dialog");
     $("projection-word").innerHTML='<p class="empty">Cargando última palabra explicada…</p>';
     setProjectionSlide(null);
@@ -1669,7 +1692,8 @@
 
 
   // Interchange v1: accept only the known academic year and a minimal set of fields.
-  const LECTIVE_YEAR="2026-2027", LECTIVE_SUBJECT=SITE_COURSE_ID===COURSE_ID_2026?"lat1":"lat4";
+  let LECTIVE_YEAR="2026-2027";
+  const LECTIVE_SUBJECT=LEGACY_COURSE_ID===COURSE_ID_2026?"lat1":"lat4";
   let lectiveGeneration=0, lectiveBusy=false;
   function validLectiveDate(value){
     if(typeof value!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
@@ -1733,7 +1757,7 @@
     $("lective-end").value=p.end;$("lective-exclude").value=p.excluded.join("\n");
   }
   async function refreshLective(){
-    if(!isTeacher||!currentUser)return;
+    if(!isTeacher||!currentUser||!academicWritable())return;
     const generation=++lectiveGeneration,user=currentUser.id;
     const current=()=>generation===lectiveGeneration&&isTeacher&&currentUser?.id===user;
     const status=$("lective-status"),metrics=$("lective-metrics");
@@ -1771,7 +1795,7 @@
   }
   async function importLective(event){
     const file=event.target.files?.[0];event.target.value="";
-    if(!file||!isTeacher||!currentUser||lectiveBusy)return;
+    if(!file||!isTeacher||!currentUser||lectiveBusy||!academicWritable())return;
     const user=currentUser.id;
     lectiveBusy=true;$("lective-file").disabled=true;
     const importStatus=$("lective-import-status");
@@ -1812,8 +1836,13 @@
     $("tab-pending").addEventListener("click", () => switchTab("pending"));
     $("teacher-projection-open").addEventListener("click", () => void openProjectionMode());
     $("tab-personal").addEventListener("click", () => switchTab("personal"));
-    $("course-select").addEventListener("change", async e => { if(isTeacher && !closeTeacherWordEditor(false)){e.target.value=selectedCourse;return;} stopReview(); selectedCourse=e.target.value; await loadEntries(); if(student) await loadStudentProposals(); if(isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); } });
-    $("rank-course-select").addEventListener("change", async e => { await loadRankings(e.target.value); });
+    $("course-select").addEventListener("change",e=>openAcademicCourse(e.target.value));
+    $("rank-course-select").addEventListener("change",e=>openAcademicCourse(e.target.value,"ranking"));
+    $("academic-manager").addEventListener("toggle",()=>{if(isTeacher&&!academicBusy&&$("academic-manager").open)void loadAcademicAdmin();});
+    $("academic-refresh-list").addEventListener("click",()=>{if(!academicBusy)void loadAcademicAdmin();});
+    for(const [id,kind] of [["academic-prepare","prepare"],["academic-refresh-prepared","refresh"],["academic-activate","activate"]])$(id).addEventListener("click",()=>void previewAcademicOperation(kind,$(id).dataset.year));
+    $("academic-cancel").addEventListener("click",()=>{if(!academicBusy)clearAcademicPreview();});
+    $("academic-confirm").addEventListener("click",()=>void confirmAcademicOperation());
     $("search").addEventListener("input", renderEntries);
     $("word-sort").addEventListener("change", renderEntries);
     for(const id of ["history-filter","history-start","history-end"])$(id).addEventListener("change",updateHistoryControls);
@@ -1863,12 +1892,10 @@
     $("start-review").addEventListener("click", () => $("review-panel").classList.contains("hidden") ? startReview() : stopReview());
     $("entry-dialog").addEventListener("click", e => { if(e.target === $("entry-dialog")) $("entry-dialog").close(); });
     $("activate").addEventListener("click", activateStudent);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkStudentLink(); void syncPublicationChange(); } });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkStudentLink(); void syncPublicationChange(); void checkAcademicScope(); } });
     // Solo se propaga una revisión numérica; nunca el contenido de las fichas pendientes.
-    client.channel("publication-"+SITE_COURSE_ID)
-      .on("postgres_changes",{event:"UPDATE",schema:"public",table:"word_revisions",filter:"course_id=eq."+SITE_COURSE_ID},
-        ()=>{ if(!document.hidden) void syncPublicationChange(); }).subscribe();
     window.setInterval(()=>{if(!document.hidden) void syncPublicationChange();},30000);
+    window.setInterval(()=>{if(!document.hidden) void checkAcademicScope();},30000);
     window.addEventListener("focus", () => checkStudentLink());
     window.setInterval(() => { if (!document.hidden) checkStudentLink(); }, 60000);
     $("invite-code").addEventListener("keydown", e => { if(e.key==="Enter") activateStudent(); });
@@ -1912,7 +1939,11 @@
     $("student-qr-dialog").addEventListener("close",()=>document.body.classList.remove("qr-printing"));
     restoreStudentAccent();
     await loadCourses();
-    void recordPageVisit();
+    client.channel("publication-"+SITE_COURSE_ID)
+      .on("postgres_changes",{event:"UPDATE",schema:"public",table:"word_revisions",filter:"course_id=eq."+SITE_COURSE_ID},
+        ()=>{ if(!document.hidden) void syncPublicationChange(); }).subscribe();
+    if(academicWritable())void recordPageVisit();
+    void checkAcademicScope();
     const {data:{session}} = await client.auth.getSession();
     if (session?.user) {
       currentUser=session.user;
@@ -1924,6 +1955,7 @@
     await loadWordMetadata();
     await loadRankings(selectedCourse);
     renderEntries();
+    if(new URL(location.href).searchParams.get("view")==="ranking")switchTab("ranking");
     if (qrAccessCode) {
       $("invite-code").value=qrAccessCode;
       await activateStudent();
@@ -1932,7 +1964,7 @@
 
   function switchTab(tab) {
     if(tab==="personal" && !student) tab="dictionary";
-    if(tab==="pending" && !isTeacher) tab="dictionary";
+    if(tab==="pending" && (!isTeacher||!academicWritable())) tab="dictionary";
     activeTab=tab;
     $("dictionary").classList.toggle("hidden",tab!=="dictionary");
     $("ranking").classList.toggle("hidden",tab!=="ranking");
@@ -1949,17 +1981,175 @@
     if(tab==="pending" && !revealInProgress) void loadPendingWords();
   }
 
+  // Page scope is immutable: switching year reloads all course-specific state.
+  let academicCatalog=[],academicAvailable=false,academicArchive=false,academicStale=false,academicBusy=false,academicPreview=null;
+  let academicListGeneration=0,academicChecking=false;
+  const academicWritable=()=>!academicArchive&&!academicStale;
+  const subjectLabel=subject=>subject==="lat1"?"1.º de Bachillerato":"4.º de ESO";
+  function validAcademicYear(value){return typeof value==="string"&&/^\d{4}-\d{4}$/.test(value)&&Number(value.slice(5))===Number(value.slice(0,4))+1;}
+  function normalizeAcademicCatalog(years,mappings){
+    if(!Array.isArray(years)||!Array.isArray(mappings))throw new Error("Catálogo académico no válido.");
+    const seen=new Set(),ids=new Set(),result=[];
+    for(const y of years){
+      if(!validAcademicYear(y.academic_year)||!["current","archived","prepared"].includes(y.status)||seen.has(y.academic_year))throw new Error("Año académico duplicado o inválido.");
+      seen.add(y.academic_year);
+      const pair=mappings.filter(m=>m.academic_year===y.academic_year);
+      if(pair.length!==2||!["lat1","lat4"].every(s=>pair.filter(m=>m.subject===s).length===1))throw new Error("Faltan asignaturas del curso académico.");
+      for(const m of pair){
+        if(typeof m.course_id!=="string"||!m.course_id||ids.has(m.course_id))throw new Error("Identificadores académicos duplicados.");
+        ids.add(m.course_id);
+        result.push({id:m.course_id,year:y.academic_year,subject:m.subject,status:y.status,name:y.academic_year+" · "+subjectLabel(m.subject)});
+      }
+    }
+    if(years.filter(y=>y.status==="current").length!==1||years.filter(y=>y.status==="prepared").length>1||mappings.length!==result.length)throw new Error("Estado del catálogo académico incoherente.");
+    return result;
+  }
+  async function readAcademicCatalog(){
+    const [years,mappings]=await Promise.all([
+      client.from("academic_years").select("academic_year,status").order("academic_year",{ascending:false}),
+      client.from("academic_year_courses").select("academic_year,subject,course_id")
+    ]);
+    const absent=r=>["42P01","PGRST205"].includes(r.error?.code);
+    if(absent(years)&&absent(mappings))return null;
+    if(years.error||mappings.error)throw new Error("No se pudo consultar el catálogo académico. Comprueba la conexión.");
+    return normalizeAcademicCatalog(years.data,mappings.data);
+  }
+  function studentCanVote(){
+    if(!student||!academicWritable())return false;
+    if(student.student_group!=="bachillerato_2")return student.course_id===selectedCourse;
+    return academicCatalog.some(c=>c.id===student.course_id&&c.year===LECTIVE_YEAR&&c.status==="current");
+  }
+  function studentCanPropose(){return studentCanVote()&&student.student_group!=="bachillerato_2";}
+  function academicOperationBlocked(){return academicBusy||teacherWordSaving||photoLoading||lectiveBusy||dictionaryBackupBusy||metadataBusy||revealInProgress;}
+  function openAcademicCourse(id,view="dictionary"){
+    const target=academicCatalog.find(c=>c.id===id&&c.subject===LECTIVE_SUBJECT&&c.status!=="prepared");
+    if(!target||id===selectedCourse||academicOperationBlocked()||(isTeacher&&!closeTeacherWordEditor(false))){
+      $("course-select").value=selectedCourse;$("rank-course-select").value=selectedCourse;return;
+    }
+    const url=new URL(location.href);url.searchParams.delete("year");url.searchParams.delete("view");
+    if(target.status==="archived")url.searchParams.set("year",target.year);
+    if(view==="ranking")url.searchParams.set("view","ranking");
+    location.assign(url.href);
+  }
+  async function checkAcademicScope(){
+    if(!academicAvailable||academicChecking||academicStale)return;
+    academicChecking=true;
+    try{
+      const {data,error}=await client.from("academic_years").select("academic_year,status").eq("status","current").maybeSingle();
+      if(error||!data)return;
+      const previous=academicCatalog.find(c=>c.subject===LECTIVE_SUBJECT&&c.status==="current");
+      if(data.academic_year!==previous?.year){
+        academicStale=true;
+        updateStudentUI();updateTeacherUI();
+        if($("entry-dialog").open)$("entry-dialog").close();
+        if($("presentation-dialog").open)$("presentation-dialog").close();
+        showNotice("Ha cambiado el curso vigente. Recarga la página para usar el nuevo curso. No se modificará el archivo anterior.");
+      }
+    }catch(error){console.warn("No se pudo comprobar el curso vigente",error);}
+    finally{academicChecking=false;}
+  }
   async function loadCourses() {
-    const {data,error}=await client.from("courses").select("id,name,is_active").eq("id",SITE_COURSE_ID).order("name",{ascending:false});
-    if(error) throw error;
-    courses=data||[];
-    if(!courses.length) throw new Error("Todavía no hay cursos publicados.");
-    selectedCourse=SITE_COURSE_ID;
+    const catalog=await readAcademicCatalog();
+    academicAvailable=catalog!==null;
+    if(catalog===null){
+      const {data,error}=await client.from("courses").select("id,name,is_active").eq("id",LEGACY_COURSE_ID);
+      if(error||!data?.length)throw new Error("Todavía no hay cursos publicados.");
+      academicCatalog=[
+        {id:COURSE_ID_2026,subject:"lat1",year:"2026-2027",status:"current",name:"2026-2027 · 1.º de Bachillerato"},
+        {id:"4e9c637b-96af-4385-b9fd-812d192c75ec",subject:"lat4",year:"2026-2027",status:"current",name:"2026-2027 · 4.º de ESO"}
+      ];
+    }else academicCatalog=catalog;
+    const available=academicCatalog.filter(c=>c.subject===LECTIVE_SUBJECT&&c.status!=="prepared").sort((a,b)=>b.year.localeCompare(a.year));
+    const requested=new URL(location.href).searchParams.get("year");
+    const chosen=available.find(c=>c.year===requested&&c.status==="archived")||available.find(c=>c.status==="current");
+    if(!chosen)throw new Error("No se ha podido identificar el curso vigente.");
+    SITE_COURSE_ID=selectedCourse=chosen.id;LECTIVE_YEAR=chosen.year;academicArchive=chosen.status==="archived";
+    courses=academicCatalog.filter(c=>c.status!=="prepared");
+    document.querySelector(".course-identification").textContent=subjectLabel(LECTIVE_SUBJECT)+" · Curso "+LECTIVE_YEAR;
+    const note=$("academic-archive-note");
+    note.classList.toggle("hidden",!academicArchive);
+    note.textContent=academicArchive?"Curso archivado "+LECTIVE_YEAR+". Las fichas y clasificaciones son de consulta; no se admiten nuevas votaciones ni modificaciones.":"";
     for(const id of ["course-select","rank-course-select"]) {
-      $(id).innerHTML=courses.map(c=>'<option value="'+escapeHtml(c.id)+'">'+escapeHtml(c.name)+'</option>').join("");
+      $(id).replaceChildren(...available.map(c=>new Option(c.year+(c.status==="archived"?" · Archivado":" · Vigente"),c.id)));
       $(id).value=selectedCourse;
     }
     await loadEntries();
+  }
+  function clearAcademicPreview(){
+    academicPreview=null;$("academic-preview").replaceChildren();$("academic-preview").classList.add("hidden");$("academic-confirm-actions").classList.add("hidden");
+  }
+  function setAcademicBusy(value){
+    academicBusy=value;
+    for(const id of ["academic-prepare","academic-refresh-prepared","academic-activate","academic-confirm","academic-cancel","academic-refresh-list"])$(id).disabled=value;
+  }
+  async function loadAcademicAdmin(){
+    if(!isTeacher||!currentUser||!academicWritable()||academicBusy)return;
+    const generation=++academicListGeneration,user=currentUser.id;
+    const status=$("academic-status");
+    clearAcademicPreview();setAcademicBusy(true);
+    try{
+      const catalog=await readAcademicCatalog();
+      if(!isTeacher||currentUser?.id!==user||generation!==academicListGeneration)return;
+      if(!catalog)throw new Error("Gestión de cursos aún no instalada.");
+      const list=$("academic-year-list");list.replaceChildren();
+      const years=catalog.filter(c=>c.subject==="lat1").sort((a,b)=>b.year.localeCompare(a.year));
+      for(const y of years){
+        const p=document.createElement("p");p.textContent=y.year+" · "+({current:"Vigente",prepared:"Preparado",archived:"Archivado"})[y.status];list.append(p);
+      }
+      const prepared=years.find(y=>y.status==="prepared"),current=years.find(y=>y.status==="current");
+      const next=String(Number(current.year.slice(0,4))+1)+"-"+String(Number(current.year.slice(5))+1);
+      $("academic-prepare").dataset.year=next;$("academic-prepare").textContent="Preparar "+next;
+      for(const id of ["academic-refresh-prepared","academic-activate"]){$(id).classList.toggle("hidden",!prepared);$(id).dataset.year=prepared?.year||"";}
+      $("academic-prepare").classList.toggle("hidden",!!prepared);
+      status.textContent="";
+    }catch(error){if(generation===academicListGeneration){status.textContent=error.message||"No se pudo cargar la gestión académica.";for(const id of ["academic-prepare","academic-refresh-prepared","academic-activate"])$(id).classList.add("hidden");}}
+    finally{if(generation===academicListGeneration)setAcademicBusy(false);}
+  }
+  const academicRPC={prepare:"prepare_academic_year",refresh:"refresh_prepared_academic_year",activate:"activate_academic_year"};
+  async function previewAcademicOperation(kind,year){
+    if(!isTeacher||!currentUser||!academicWritable()||academicOperationBlocked()||!validAcademicYear(year)||!academicRPC[kind])return;
+    if(teacherWordDirty()){$("academic-status").textContent="Guarda o descarta primero la ficha en edición.";return;}
+    const user=currentUser.id;clearAcademicPreview();setAcademicBusy(true);
+    const status=$("academic-status");status.textContent="Comprobando las dos asignaturas…";
+    try{
+      const {data,error}=await client.rpc(academicRPC[kind],{p_year:year,p_expected:null});
+      if(!isTeacher||currentUser?.id!==user)return;
+      if(error||!data||data.academic_year!==year||typeof data.fingerprint!=="string"||!Array.isArray(data.courses))throw new Error(error?.message||"Vista previa no válida.");
+      const box=$("academic-preview");box.classList.remove("hidden");
+      const intro=document.createElement("p");
+      intro.textContent=kind==="activate"?"Archivar "+data.source_year+" y activar "+year+" en las dos webs.":kind==="refresh"?"Sustituir exclusivamente la copia preparada, si permanece intacta, por el diccionario vigente.":"Preparar "+year+" a partir de "+data.source_year+".";
+      box.append(intro);
+      for(const c of data.courses){
+        const p=document.createElement("p");p.textContent=subjectLabel(c.subject)+": "+c.words+" fichas"+(c.topics!=null?", "+c.topics+" temáticas, "+c.relations+" relaciones":"");box.append(p);
+      }
+      if(kind==="activate"&&data.content_matches!==true){status.textContent="La preparación está desactualizada. Actualízala antes de activar.";return;}
+      if(kind==="refresh"&&data.refresh_allowed!==true){status.textContent="La preparación contiene cambios propios; no se sobrescribirá.";return;}
+      academicPreview={kind,year,fingerprint:data.fingerprint,user};
+      $("academic-confirm").textContent=kind==="activate"?"Archivar y activar":kind==="refresh"?"Actualizar copia preparada":"Crear curso preparado";
+      $("academic-confirm-actions").classList.remove("hidden");
+      status.textContent="No se ha escrito ningún dato. Revisa la vista previa.";
+    }catch(error){status.textContent=error.message||"No se pudo comprobar el curso.";}
+    finally{setAcademicBusy(false);}
+  }
+  async function confirmAcademicOperation(){
+    const p=academicPreview;
+    if(!p||!isTeacher||currentUser?.id!==p.user||!academicWritable()||academicOperationBlocked()||teacherWordDirty())return;
+    if(!window.confirm(p.kind==="activate"?"¿Archivar el año vigente y activar "+p.year+" en ambas webs? Los datos anteriores se conservarán.":p.kind==="refresh"?"¿Actualizar únicamente la copia preparada de "+p.year+"?":"¿Crear la copia independiente de "+p.year+"?"))return;
+    setAcademicBusy(true);
+    const status=$("academic-status");status.textContent="Guardando operación en una transacción…";
+    try{
+      const {data,error}=await client.rpc(academicRPC[p.kind],{p_year:p.year,p_expected:p.fingerprint});
+      if(error||data?.academic_year!==p.year||data?.[p.kind==="activate"?"activated":p.kind==="refresh"?"refreshed":"prepared"]!==true)throw new Error(error?.message||"No se pudo confirmar la operación.");
+      clearAcademicPreview();
+      if(p.kind==="activate"){
+        academicStale=true;updateStudentUI();updateTeacherUI();
+        const url=new URL(location.href);url.searchParams.delete("year");url.searchParams.delete("view");
+        location.assign(url.href);return;
+      }
+      setAcademicBusy(false);await loadAcademicAdmin();
+      status.textContent=p.kind==="prepare"?"Curso preparado. El vigente no ha cambiado.":"Preparación actualizada; el original se conserva.";
+    }catch(error){clearAcademicPreview();status.textContent=(error.message||"No se pudo confirmar.")+" Actualiza la lista antes de reintentar.";}
+    finally{setAcademicBusy(false);}
   }
 
   // Optional additive metadata. Failure or absence of the tables never blocks the original dictionary.
@@ -2182,7 +2372,7 @@
   }
 
   async function loadTeacherVisitCount() {
-    if(!isTeacher) return;
+    if(!isTeacher||!academicWritable()) return;
     const counter=$("teacher-visit-count");
     counter.textContent="Cargando…";
     const {data,error}=await client.from("site_visit_counters")
@@ -2197,9 +2387,12 @@
     if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     if(!isTeacher) { visibleStudentCodes.clear(); $("student-code-result").replaceChildren(); $("student-code-result").classList.add("hidden"); $("teacher-students").replaceChildren(); }
     $("teacher-access").classList.toggle("hidden",isTeacher);
-    $("teacher-admin").classList.toggle("hidden",!isTeacher);
-    $("tab-pending").classList.toggle("hidden",!isTeacher);
-    $("teacher-projection-open").classList.toggle("hidden",!isTeacher);
+    $("academic-admin").classList.toggle("hidden",!isTeacher||!academicAvailable||!academicWritable());
+    $("teacher-admin").classList.toggle("hidden",!isTeacher||!academicWritable());
+    $("tab-pending").classList.toggle("hidden",!isTeacher||!academicWritable());
+    $("teacher-projection-open").classList.toggle("hidden",!isTeacher||!academicWritable());
+    if(!isTeacher){academicListGeneration++;clearAcademicPreview();setAcademicBusy(false);$("academic-manager").open=false;$("academic-year-list").replaceChildren();$("academic-status").textContent="";}
+    if(!academicWritable()&&activeTab==="pending")switchTab("dictionary");
     if(!isTeacher) {
       resetLective();
       pendingWords=[];
@@ -2729,7 +2922,7 @@
   }
 
   async function loadAdminEntries() {
-    if(!isTeacher) return;
+    if(!isTeacher||!academicWritable()) return;
     void loadPendingWords();
     const generation=++adminLoadGeneration, course=selectedCourse;
     adminWordRows.clear();
@@ -2785,11 +2978,11 @@
   const visibleStudentCodes = new Map();
 
   async function loadTeacherReports() {
-    if(!isTeacher) return;
+    if(!isTeacher||!academicWritable()) return;
     const studentsBox=$("teacher-students");
     studentsBox.innerHTML='<div class="empty">Cargando alumnos…</div>';
     const studentsResult=await client.from("students").select("id,display_name,created_at,student_group")
-      .or("course_id.eq."+selectedCourse+",student_group.eq.bachillerato_2")
+      .eq("course_id",selectedCourse)
       .order("created_at",{ascending:true}).order("id",{ascending:true});
     if(studentsResult.error) {
       studentsBox.innerHTML='<div class="empty">No se ha podido cargar la lista de alumnos.</div>';
@@ -2831,7 +3024,7 @@
   }
 
   async function manageStudent(action,studentId,button) {
-    if(!isTeacher) return;
+    if(!isTeacher||!academicWritable()) return;
     const name=$("new-student-name").value.trim();
     if(action==="create" && !name) { showNotice("Escribe el nombre del alumno."); return; }
     if(action==="rotate" && !confirm("¿Sustituir el código de este alumno? El anterior dejará de funcionar. Se conservarán sus votos.")) return;
@@ -2857,7 +3050,7 @@
   }
 
   async function loadStudentProposals() {
-    if(!student || student.student_group === "bachillerato_2") return;
+    if(!studentCanPropose()) return;
     const box=$("student-proposal-list");
     box.innerHTML='<div class="empty">Cargando tus propuestas…</div>';
     const {data,error}=await client.from("word_proposals").select("id,term,status,created_at")
@@ -2869,7 +3062,7 @@
   }
 
   async function submitProposal() {
-    if(!student || student.student_group === "bachillerato_2" || student.course_id!==selectedCourse) return;
+    if(!studentCanPropose()) return;
     const term=$("proposal-term").value.trim(), message=$("proposal-message"), button=$("proposal-submit");
     if(!term) { message.textContent="Escribe un título para la propuesta."; $("proposal-term").focus(); return; }
     button.disabled=true; message.textContent="Enviando…";
@@ -2882,7 +3075,7 @@
   }
 
   async function loadTeacherProposals() {
-    if(!isTeacher) return;
+    if(!isTeacher||!academicWritable()) return;
     const box=$("teacher-proposal-list");
     box.innerHTML='<div class="empty">Cargando propuestas…</div>';
     const {data,error}=await client.from("word_proposals").select("id,student_id,term,origin,definition,story,created_at")
@@ -3043,8 +3236,8 @@
     }
     $("login-panel").classList.toggle("hidden",linked);
     $("student-panel").classList.toggle("hidden",!linked);
-    $("unvoted-words").classList.toggle("hidden",!linked || (student.student_group!=="bachillerato_2" && student.course_id!==selectedCourse));
-    $("student-proposals").classList.toggle("hidden",!linked || student.student_group === "bachillerato_2" || student.course_id!==selectedCourse);
+    $("unvoted-words").classList.toggle("hidden",!studentCanVote());
+    $("student-proposals").classList.toggle("hidden",!studentCanPropose());
     if(linked) {
       const ownName=courses.find(c=>c.id===student.course_id)?.name||"tu curso";
       $("student-label").textContent=student.student_group === "bachillerato_2" ? "Sesión de alumno activada · 2.º de Bachillerato. Puedes votar en las dos webs; no puedes proponer palabras." : "Sesión de alumno activada · "+ownName+". Puedes votar únicamente en ese curso.";
@@ -3055,11 +3248,11 @@
   function updateSessionUI() {
     $("session-panel").classList.toggle("hidden",!student);
     $("teacher-session-panel").classList.toggle("hidden",!isTeacher);
-    if(student) $("session-label").textContent="Sesión iniciada como alumno. Puedes cerrar sesión desde aquí.";
+    if(student) $("session-label").textContent=studentCanVote()?"Sesión iniciada como alumno. Puedes cerrar sesión desde aquí.":"Sesión de alumno vinculada a otro curso o curso archivado. Puedes consultar tus votos anteriores o cerrar sesión para introducir un código nuevo.";
   }
 
   async function logout() {
-    if(isTeacher && (dictionaryBackupBusy||metadataBusy||revealInProgress)){
+    if(isTeacher && (dictionaryBackupBusy||metadataBusy||revealInProgress||academicBusy||lectiveBusy)){
       showNotice("Hay una operación del diccionario en curso. Comprueba su resultado antes de cerrar sesión.");return;
     }
     if(isTeacher && !canLeaveTeacherWordEditor()) return;
@@ -3213,7 +3406,7 @@
 
   function renderUnvotedWords() {
     const section=$("unvoted-words");
-    const canVote=!!student && (student.student_group==="bachillerato_2" || student.course_id===selectedCourse);
+    const canVote=studentCanVote();
     section.classList.toggle("hidden",!canVote);
     if(!canVote) return;
     const pending=entries.filter(e=>!myVotes.has(e.id));
@@ -3368,7 +3561,7 @@
     const e=entries.find(item=>item.id===entryId);
     if(e) $("entry-dialog").dataset.wordId=entryId;
     if(!e) return;
-    const ownCourse=student && (student.student_group==="bachillerato_2" || student.course_id===selectedCourse);
+    const ownCourse=studentCanVote();
     const favoriteSet=readFavorites(),favorite=favoriteSet?.has(e.id);
     const favoriteMarkup='<div class="teacher-word-actions"><button type="button" class="secondary" id="entry-favorite" aria-pressed="'+Boolean(favorite)+'"'+(favoriteSet===null?' disabled':'')+'>'+(favorite?'♥ Quitar de favoritos':'♡ Guardar en favoritos')+'</button><span class="small">Explicada: '+escapeHtml(publicationLabel(e))+'</span></div>';
     const average=ratingFor(e);
@@ -3389,7 +3582,7 @@
       wordPhotoMarkup(e)+entryMetadataMarkup(e)+favoriteMarkup+
       '<div class="vote-area"><span class="small">'+escapeHtml(score)+'</span>'+
       (ownCourse?'<div class="stars" aria-label="Valorar de una a cinco estrellas">'+[1,2,3,4,5].map(n=>'<button type="button" class="'+(myVotes.get(e.id)>=n?'chosen':'')+'" data-entry="'+escapeHtml(e.id)+'" data-rating="'+n+'" title="'+n+' estrellas" aria-label="'+n+' estrellas">★</button>').join("")+'</div>':
-      '<span class="small">'+(student?"Solo puedes votar en tu curso.":"Entra con tu código para votar.")+'</span>')+
+      '<span class="small">'+(academicArchive?"Curso archivado: votaciones cerradas.":student?"Solo puedes votar en tu curso.":"Entra con tu código para votar.")+'</span>')+
       '</div>'+teacherStats+'</article>';
     $("close-entry-dialog").addEventListener("click",()=>$("entry-dialog").close());
     $("entry-favorite").addEventListener("click",()=>toggleFavorite(e.id));
@@ -3447,7 +3640,7 @@
 
   async function vote(courseWordId,rating,button) {
     await checkStudentLink();
-    if(!entries.some(e=>e.id===courseWordId) || !student || (student.student_group!=="bachillerato_2" && student.course_id!==selectedCourse)) return;
+    if(!entries.some(e=>e.id===courseWordId) || !studentCanVote()) return;
     const buttons=[...button.parentElement.querySelectorAll("button")];
     buttons.forEach(b=>b.disabled=true);
     const {error}=await client.from("votes").upsert(

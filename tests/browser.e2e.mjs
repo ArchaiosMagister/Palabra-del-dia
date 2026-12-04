@@ -43,7 +43,7 @@ const mockSdk=String.raw`
   const authUser={id:role==="teacher"?"mock-teacher":role==="student"?"mock-student":null};
   window.supabase={createClient:()=>({
     from,
-    rpc:async(name,args)=>name==="restore_teacher_dictionary_missing"?window.__mockQuery({table:"rpc/restore_teacher_dictionary_missing",args,role,course:site}):["manage_teacher_word","manage_teacher_word_photo"].includes(name)
+    rpc:async(name,args)=>["prepare_academic_year","refresh_prepared_academic_year","activate_academic_year"].includes(name)?window.__mockQuery({table:"rpc/"+name,args,role,course:site}):name==="restore_teacher_dictionary_missing"?window.__mockQuery({table:"rpc/restore_teacher_dictionary_missing",args,role,course:site}):["manage_teacher_word","manage_teacher_word_photo"].includes(name)
       ?window.__mockQuery({table:"rpc/manage_teacher_word",args,role,course:site})
       :({data:1,error:null}),
     auth:{
@@ -78,7 +78,26 @@ function mockDb(){
   for(const rows of state.byCourse.values()) for(const row of rows) if(!row.explained) row.words.story=longExplanation;
   const votes=new Map();
   let generatedWords=0;
+  state.academicYears=[{academic_year:"2026-2027",status:"current"}];
+  state.academicMappings=sites.map(site=>({academic_year:"2026-2027",subject:site.name==="Bachillerato"?"lat1":"lat4",course_id:site.course}));
   const fetchRows=async q=>{
+    if(["rpc/prepare_academic_year","rpc/refresh_prepared_academic_year","rpc/activate_academic_year"].includes(q.table)){
+      if(q.role!=="teacher")return {data:null,error:{message:"No autorizado"}};
+      const current=state.academicYears.find(y=>y.status==="current").academic_year,year=q.args.p_year;
+      const source=state.academicMappings.filter(m=>m.academic_year===current);
+      const report=source.map(m=>({subject:m.subject,words:state.byCourse.get(m.course_id).length,topics:0,relations:0}));
+      const fingerprint="mock-"+q.table+"-"+JSON.stringify(report);
+      const kind=q.table.includes("prepare_academic_year")?"prepared":q.table.includes("refresh")?"refreshed":"activated";
+      if(q.args.p_expected===null)return {data:{[kind]:false,academic_year:year,source_year:current,courses:report,fingerprint,content_matches:true,refresh_allowed:true},error:null};
+      if(q.args.p_expected!==fingerprint)return {data:null,error:{message:"Vista previa obsoleta"}};
+      if(kind==="prepared"){
+        state.academicYears.push({academic_year:year,status:"prepared"});
+        for(const m of source){const id=year+"-"+m.subject;state.academicMappings.push({academic_year:year,subject:m.subject,course_id:id});state.byCourse.set(id,state.byCourse.get(m.course_id).map((r,i)=>({...structuredClone(r),id:id+"-"+i,course_id:id,explained:false,explained_at:null,words:{...r.words,id:id+"-word-"+i}})));}
+      }else if(kind==="activated"){state.academicYears.find(y=>y.academic_year===current).status="archived";state.academicYears.find(y=>y.academic_year===year).status="current";}
+      return {data:{[kind]:true,academic_year:year,source_year:current,courses:report},error:null};
+    }
+    const requestedCourse=q.filters?.find(f=>f.key==="course_id"&&f.operator==="eq")?.value||q.args?.p_course_id;
+    if(requestedCourse&&state.byCourse.has(requestedCourse)&&q.table!=="students")q={...q,course:requestedCourse};
     if(q.table==="rpc/restore_teacher_dictionary_missing"){
       if(q.role!=="teacher"||q.args.p_course_id!==q.course)return {error:{message:"No autorizado"}};
       const rows=q.args.p_rows,live=db.state.byCourse.get(q.course);
@@ -144,7 +163,9 @@ function mockDb(){
       if(Number.isInteger(q.rangeStart))rows=rows.slice(q.rangeStart,q.rangeEnd+1);
       return {data:rows.map(r=>Object.fromEntries(q.select.split(",").map(k=>[k,r[k]]))),count:q.wantCount?count:null,error:null};
     }
-    if(q.table==="courses") rows=[{id:q.course,name:"2026-2027",is_active:true}];
+    if(q.table==="academic_years")rows=state.academicYears.filter(y=>q.role==="teacher"||y.status!=="prepared");
+    else if(q.table==="academic_year_courses")rows=state.academicMappings.filter(m=>q.role==="teacher"||state.academicYears.find(y=>y.academic_year===m.academic_year).status!=="prepared");
+    else if(q.table==="courses") rows=[{id:q.course,name:"2026-2027",is_active:true}];
     else if(q.table==="teacher_admins") rows=q.role==="teacher"?[{auth_user_id:"mock-teacher"}]:[];
     else if(q.table==="students") rows=q.role==="student"?[{id:"mock-student-record",auth_user_id:"mock-student",course_id:q.course,student_group:"course",display_name:"Alumno de prueba",created_at:"2026-01-01"}]:[];
     else if(q.table==="course_words") rows=state.byCourse.get(q.course).map(row=>{const words={...row.words};if(!q.select?.includes("words(id,")) delete words.id;return {...row,words};});
@@ -772,6 +793,68 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacherContext.close();
       await studentContext.close();
     }
+    // Real-browser annual transition across both subjects, using an isolated mock.
+    // Seed a vote on a still-published word: earlier regression votes were intentionally unpublished.
+    for(const s of sites)db.votes.set(s.name+"-prior",4);
+    const before=JSON.stringify(sites.map(s=>db.state.byCourse.get(s.course))),beforeVotes=JSON.stringify([...db.votes]);
+    const setup=async(role,site)=>{
+      const ctx=await browser.newContext(),page=await ctx.newPage();
+      await page.addInitScript(role=>window.__testRole=role,role);
+      await page.exposeFunction("__mockQuery",q=>db.query(q));
+      await page.route("https://cdn.jsdelivr.net/**",route=>route.fulfill({status:200,contentType:"application/javascript",body:route.request().url().includes("supabase-js")?mockSdk:"window.QRCode=function(){};"}));
+      await page.route("https://fonts.googleapis.com/**",route=>route.fulfill({status:200,contentType:"text/css",body:""}));
+      await page.route("https://fonts.gstatic.com/**",route=>route.fulfill({status:204,body:""}));
+      await page.goto("http://127.0.0.1:"+listen.port+site.route,{waitUntil:"domcontentloaded"});
+      return {ctx,page};
+    };
+    const t=await setup("teacher",sites[0]),p=t.page;
+    await p.locator("#academic-admin:visible").waitFor();
+    await p.locator("#academic-manager summary").click();
+    await p.locator("#academic-prepare:visible").waitFor();
+    await p.locator("#academic-prepare").click();
+    await p.locator("#academic-confirm:visible").waitFor();
+    assert.equal(db.state.academicYears.length,1,"Preview does not write");
+    await p.locator("#academic-cancel").click();
+    assert.equal(db.state.academicYears.length,1,"Cancel does not create");
+    await p.locator("#academic-prepare").click();
+    await p.locator("#academic-confirm:visible").waitFor();
+    p.once("dialog",d=>d.accept());
+    await p.locator("#academic-confirm").click();
+    await p.locator("#academic-activate:visible").waitFor();
+    assert.equal(db.state.academicYears.find(y=>y.status==="current").academic_year,"2026-2027");
+    assert.equal(JSON.stringify(sites.map(s=>db.state.byCourse.get(s.course))),before);
+    await p.locator("#academic-refresh-prepared").click();
+    await p.locator("#academic-confirm:visible").waitFor();
+    p.once("dialog",d=>d.accept());await p.locator("#academic-confirm").click();
+    await p.locator("#academic-status").filter({hasText:"Preparación actualizada"}).waitFor();
+    await p.locator("#academic-activate").click();
+    await p.locator("#academic-confirm:visible").waitFor();
+    p.once("dialog",d=>d.accept());await p.locator("#academic-confirm").click();
+    await p.locator(".course-identification").filter({hasText:"2027-2028"}).waitFor();
+    await p.locator("#teacher-projection-open:visible").waitFor();
+    assert.equal(await p.locator("#course-select option").count(),2);
+    assert.ok(db.state.byCourse.get("2027-2028-lat1").every(r=>!r.explained));
+    await p.locator("#course-select").selectOption(sites[0].course);
+    await p.locator("#academic-archive-note:visible").waitFor();
+    await p.locator("#cards .entry-preview").first().waitFor();
+    assert.equal(await p.locator("#teacher-admin:visible").count(),0);
+    assert.equal(await p.locator("#teacher-projection-open:visible").count(),0);
+    await p.locator("#tab-ranking").click();
+    await p.locator("#rank-list .rank-row").first().waitFor();
+    assert.equal(JSON.stringify([...db.votes]),beforeVotes);
+    await t.ctx.close();
+    const st=await setup("student",sites[1]),sp=st.page;
+    await sp.locator(".course-identification").filter({hasText:"2027-2028"}).waitFor();
+    await sp.locator("#student-panel:visible").waitFor();
+    assert.equal(await sp.locator("#student-proposals:visible").count(),0);
+    await sp.locator("#course-select").selectOption(sites[1].course);
+    await sp.locator("#academic-archive-note:visible").waitFor();
+    await sp.locator("#cards .entry-preview").first().click();
+    assert.equal(await sp.locator("#entry-dialog .stars button").count(),0);
+    assert.equal(await sp.locator("#entry-dialog").textContent().then(x=>x.includes("votaciones cerradas")),true);
+    assert.equal(JSON.stringify(sites.map(s=>db.state.byCourse.get(s.course))),before);
+    assert.equal(JSON.stringify([...db.votes]),beforeVotes);
+    await st.ctx.close();
   }finally{
     if(browser)await browser.close();
     await new Promise(resolve=>server.close(resolve));

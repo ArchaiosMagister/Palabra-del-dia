@@ -22,8 +22,8 @@ for(const {name,file} of sites){
     for(const id of ["tab-pending","pending-view","pending-list","pending-count","presentation-dialog","presentation-stage","presentation-close","teacher-projection-open","projection-word","projection-random","projection-count","projection-status","projection-history-prev","projection-history-next","projection-history-count"]){
       assert.ok(html.includes('id="'+id+'"'),"Missing "+id);
     }
-    assert.match(html, /if\(tab==="pending" && !isTeacher\) tab="dictionary"/);
-    assert.match(html, /\$\("tab-pending"\)\.classList\.toggle\("hidden",!isTeacher\)/);
+    assert.match(html, /if\(tab==="pending" && \(!isTeacher\|\|!academicWritable\(\)\)\) tab="dictionary"/);
+    assert.match(html, /\$\("tab-pending"\)\.classList\.toggle\("hidden",!isTeacher\|\|!academicWritable\(\)\)/);
     const pending=section(html,"function pendingCardMarkup(","function renderPendingWords(");
     assert.ok(pending.includes("formatText(word.term)"));
     assert.ok(!pending.includes("word.definition") && !pending.includes("word.origin") && !pending.includes("word.story"),"Do not render private explanations before reveal");
@@ -55,7 +55,7 @@ for(const {name,file} of sites){
     assert.ok(html.includes('window.setInterval(()=>{if(!document.hidden) void syncPublicationChange();},30000)'));
     assert.ok(html.includes('if($("entry-dialog").open && !entries.some('),"Dismiss unpublished open card");
     assert.ok(html.includes('reviewDeck.some(w=>!entries.some('),"Dismiss unpublished study card");
-    assert.ok(html.includes('if(!entries.some(e=>e.id===courseWordId) || !student'),"Voting requires currently visible word");
+    assert.ok(html.includes('if(!entries.some(e=>e.id===courseWordId) || !studentCanVote()'),"Voting requires currently visible word");
   });
   test(name+": fullscreen projection is readable and respects motion preferences",()=>{
     const html=read(file);
@@ -69,9 +69,9 @@ for(const {name,file} of sites){
 test("The two course identifiers and PWA caches remain independent",()=>{
   const bach=read("index.html"),eso=read("4eso/index.html");
   const id=html=>{
-    const direct=html.match(/const SITE_COURSE_ID = "([^"]+)"/)?.[1];
+    const direct=html.match(/const LEGACY_COURSE_ID = "([^"]+)"/)?.[1];
     if(direct) return direct;
-    const alias=html.match(/const SITE_COURSE_ID = ([A-Z_0-9]+);/)?.[1];
+    const alias=html.match(/const LEGACY_COURSE_ID = ([A-Z_0-9]+);/)?.[1];
     return alias ? html.match(new RegExp("const "+alias+" = \"([^\"]+)\""))?.[1] : null;
   };
   assert.ok(id(bach) && id(eso));
@@ -145,7 +145,7 @@ for (const {name,file} of sites) {
   test(name+": teacher-only projection starts from the latest explained entry",async()=>{
     const html=read(file);
     assert.match(html,/id="teacher-projection-open" class="hidden"/);
-    assert.match(html,/\$\("teacher-projection-open"\)\.classList\.toggle\("hidden",!isTeacher\)/);
+    assert.match(html,/\$\("teacher-projection-open"\)\.classList\.toggle\("hidden",!isTeacher\|\|!academicWritable\(\)\)/);
     const code=section(html,"const PROJECTION_HISTORY_BATCH_SIZE=30;","async function openProjectionMode()");
     const calls=[];
     const nodes={
