@@ -312,6 +312,10 @@
     .theme-control{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding-top:16px;color:var(--muted);font-size:13px}
     .theme-control select{min-width:0;max-width:100%;padding:7px 10px;font-size:13px;min-height:40px}
     .theme-control select:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+    .schola-return{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin-right:auto;padding:8px 12px;border:1px solid var(--line);border-radius:4px;background:var(--paper2);color:var(--ink);font-weight:600;text-decoration:none}
+    .schola-return:hover{border-color:var(--red);text-decoration:underline;text-underline-offset:3px}
+    .schola-return:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+    @media(max-width:640px){.schola-return{flex-basis:100%;width:fit-content;margin-bottom:4px}}
     :root[data-theme="dark"] header,:root[data-theme="dark"] .course-identification,
     :root[data-theme="dark"] .student-name-row,
     :root[data-theme="dark"] .admin-row,:root[data-theme="dark"] .proposal-item,
@@ -510,6 +514,7 @@
 <header>
   <div class="wrap">
     <div class="theme-control">
+      <a class="schola-return" href="https://archaiosmagister.github.io/ScholaClassica/#itinerario"><span aria-hidden="true">←</span> Volver a ScholaClassica</a>
       <label for="theme-select">Tema</label>
       <select id="theme-select">
         <option value="system">Automático</option>
