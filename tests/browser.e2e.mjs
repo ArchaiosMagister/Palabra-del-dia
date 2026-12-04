@@ -144,7 +144,9 @@ function mockDb(){
       if(Number.isInteger(q.rangeStart))rows=rows.slice(q.rangeStart,q.rangeEnd+1);
       return {data:rows.map(r=>Object.fromEntries(q.select.split(",").map(k=>[k,r[k]]))),count:q.wantCount?count:null,error:null};
     }
-    if(q.table==="courses") rows=[{id:q.course,name:"2026-2027",is_active:true}];
+    if(q.table==="academic_years")rows=[{academic_year:"2026-2027",status:"current"}];
+    else if(q.table==="academic_year_courses")rows=sites.map(site=>({academic_year:"2026-2027",subject:site.name==="Bachillerato"?"lat1":"lat4",course_id:site.course}));
+    else if(q.table==="courses") rows=[{id:q.course,name:"2026-2027",is_active:true}];
     else if(q.table==="teacher_admins") rows=q.role==="teacher"?[{auth_user_id:"mock-teacher"}]:[];
     else if(q.table==="students") rows=q.role==="student"?[{id:"mock-student-record",auth_user_id:"mock-student",course_id:q.course,student_group:"course",display_name:"Alumno de prueba",created_at:"2026-01-01"}]:[];
     else if(q.table==="course_words") rows=state.byCourse.get(q.course).map(row=>{const words={...row.words};if(!q.select?.includes("words(id,")) delete words.id;return {...row,words};});
