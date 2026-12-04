@@ -56,7 +56,7 @@ BEGIN
  SELECT array_agg(course_id ORDER BY subject) INTO target_ids FROM public.academic_year_courses WHERE academic_year=p_year;
  IF coalesce(cardinality(target_ids),0)<>2 THEN RAISE EXCEPTION 'Faltan asignaturas'; END IF;
  SELECT array_agg(word_id) INTO target_words FROM public.course_words WHERE course_id=ANY(target_ids);
- SELECT fingerprint INTO baseline FROM academic_year_private.preparation_baseline WHERE academic_year=p_year;
+ SELECT b.fingerprint INTO baseline FROM academic_year_private.preparation_baseline b WHERE b.academic_year=p_year;
  target_signature:=academic_year_private.prepared_snapshot(p_year);
  source_signature:=academic_year_private.content_signature(source_year);
  allowed:=baseline IS NOT NULL AND baseline=target_signature

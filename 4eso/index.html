@@ -1046,7 +1046,7 @@
 
   let pendingLoadGeneration=0;
   async function loadPendingWords() {
-    if(!isTeacher || !currentUser || revealInProgress) return;
+    if(!isTeacher || !currentUser || revealInProgress || !academicWritable()) return;
     const generation=++pendingLoadGeneration,user=currentUser.id;
     const valid=()=>isTeacher&&currentUser?.id===user&&generation===pendingLoadGeneration&&!revealInProgress;
     try {
@@ -1367,7 +1367,7 @@
   }
 
   async function openProjectionMode() {
-    if(!isTeacher || !currentUser || revealInProgress) return;
+    if(!isTeacher || !currentUser || revealInProgress || !academicWritable()) return;
     const dialog=$("presentation-dialog");
     $("projection-word").innerHTML='<p class="empty">Cargando última palabra explicada…</p>';
     setProjectionSlide(null);
@@ -1838,10 +1838,10 @@
     $("tab-personal").addEventListener("click", () => switchTab("personal"));
     $("course-select").addEventListener("change",e=>openAcademicCourse(e.target.value));
     $("rank-course-select").addEventListener("change",e=>openAcademicCourse(e.target.value,"ranking"));
-    $("academic-manager").addEventListener("toggle",()=>{if(isTeacher&&$("academic-manager").open)void loadAcademicAdmin();});
-    $("academic-refresh-list").addEventListener("click",()=>void loadAcademicAdmin());
+    $("academic-manager").addEventListener("toggle",()=>{if(isTeacher&&!academicBusy&&$("academic-manager").open)void loadAcademicAdmin();});
+    $("academic-refresh-list").addEventListener("click",()=>{if(!academicBusy)void loadAcademicAdmin();});
     for(const [id,kind] of [["academic-prepare","prepare"],["academic-refresh-prepared","refresh"],["academic-activate","activate"]])$(id).addEventListener("click",()=>void previewAcademicOperation(kind,$(id).dataset.year));
-    $("academic-cancel").addEventListener("click",clearAcademicPreview);
+    $("academic-cancel").addEventListener("click",()=>{if(!academicBusy)clearAcademicPreview();});
     $("academic-confirm").addEventListener("click",()=>void confirmAcademicOperation());
     $("search").addEventListener("input", renderEntries);
     $("word-sort").addEventListener("change", renderEntries);
@@ -1892,7 +1892,7 @@
     $("start-review").addEventListener("click", () => $("review-panel").classList.contains("hidden") ? startReview() : stopReview());
     $("entry-dialog").addEventListener("click", e => { if(e.target === $("entry-dialog")) $("entry-dialog").close(); });
     $("activate").addEventListener("click", activateStudent);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkStudentLink(); void syncPublicationChange(); } });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkStudentLink(); void syncPublicationChange(); void checkAcademicScope(); } });
     // Solo se propaga una revisión numérica; nunca el contenido de las fichas pendientes.
     window.setInterval(()=>{if(!document.hidden) void syncPublicationChange();},30000);
     window.setInterval(()=>{if(!document.hidden) void checkAcademicScope();},30000);
@@ -2083,7 +2083,7 @@
     for(const id of ["academic-prepare","academic-refresh-prepared","academic-activate","academic-confirm","academic-cancel","academic-refresh-list"])$(id).disabled=value;
   }
   async function loadAcademicAdmin(){
-    if(!isTeacher||!currentUser)return;
+    if(!isTeacher||!currentUser||!academicWritable()||academicBusy)return;
     const generation=++academicListGeneration,user=currentUser.id;
     const status=$("academic-status");
     clearAcademicPreview();setAcademicBusy(true);
@@ -2102,7 +2102,7 @@
       for(const id of ["academic-refresh-prepared","academic-activate"]){$(id).classList.toggle("hidden",!prepared);$(id).dataset.year=prepared?.year||"";}
       $("academic-prepare").classList.toggle("hidden",!!prepared);
       status.textContent="";
-    }catch(error){if(generation===academicListGeneration)status.textContent=error.message||"No se pudo cargar la gestión académica.";}
+    }catch(error){if(generation===academicListGeneration){status.textContent=error.message||"No se pudo cargar la gestión académica.";for(const id of ["academic-prepare","academic-refresh-prepared","academic-activate"])$(id).classList.add("hidden");}}
     finally{if(generation===academicListGeneration)setAcademicBusy(false);}
   }
   const academicRPC={prepare:"prepare_academic_year",refresh:"refresh_prepared_academic_year",activate:"activate_academic_year"};
@@ -2146,7 +2146,7 @@
         const url=new URL(location.href);url.searchParams.delete("year");url.searchParams.delete("view");
         location.assign(url.href);return;
       }
-      await loadAcademicAdmin();
+      setAcademicBusy(false);await loadAcademicAdmin();
       status.textContent=p.kind==="prepare"?"Curso preparado. El vigente no ha cambiado.":"Preparación actualizada; el original se conserva.";
     }catch(error){clearAcademicPreview();status.textContent=(error.message||"No se pudo confirmar.")+" Actualiza la lista antes de reintentar.";}
     finally{setAcademicBusy(false);}
@@ -2391,7 +2391,7 @@
     $("teacher-admin").classList.toggle("hidden",!isTeacher||!academicWritable());
     $("tab-pending").classList.toggle("hidden",!isTeacher||!academicWritable());
     $("teacher-projection-open").classList.toggle("hidden",!isTeacher||!academicWritable());
-    if(!isTeacher){academicListGeneration++;clearAcademicPreview();$("academic-manager").open=false;}
+    if(!isTeacher){academicListGeneration++;clearAcademicPreview();setAcademicBusy(false);$("academic-manager").open=false;$("academic-year-list").replaceChildren();$("academic-status").textContent="";}
     if(!academicWritable()&&activeTab==="pending")switchTab("dictionary");
     if(!isTeacher) {
       resetLective();
@@ -2982,7 +2982,7 @@
     const studentsBox=$("teacher-students");
     studentsBox.innerHTML='<div class="empty">Cargando alumnos…</div>';
     const studentsResult=await client.from("students").select("id,display_name,created_at,student_group")
-      .or("course_id.eq."+selectedCourse+",student_group.eq.bachillerato_2")
+      .eq("course_id",selectedCourse)
       .order("created_at",{ascending:true}).order("id",{ascending:true});
     if(studentsResult.error) {
       studentsBox.innerHTML='<div class="empty">No se ha podido cargar la lista de alumnos.</div>';
