@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verificar que ambas webs derivan de la misma fuente
+        run: node scripts/sync-course-shells.mjs --check
       - name: Verificar las dos webs y PWA
         run: node --test tests/*.test.mjs
 
@@ -47,3 +49,29 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps webkit
       - name: Comprobar ambas PWA con WebKit (motor de Safari)
         run: BROWSER_ENGINE=webkit node --test tests/browser.e2e.mjs
+
+  database-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-test-only
+          POSTGRES_DB: recovery_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recovery_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Crear esquema aislado y comprobar las migraciones candidatas
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for file in tests/sql/recovery-fixture.sql database/word_metadata_candidate.sql database/teacher_dictionary_recovery_candidate.sql tests/sql/recovery-regression.sql; do
+            echo "Validando $file"
+            docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d recovery_test < "$file"
+          done

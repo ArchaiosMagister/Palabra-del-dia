@@ -494,6 +494,9 @@
     .projection-word .entry-label{font-size:calc(10px * var(--projection-font-zoom))}
     .projection-word .small{font-size:calc(13px * var(--projection-font-zoom))}
     .projection-word .pending-label{font-size:calc(12px * var(--projection-font-zoom))}
+    .projection-step-hidden{display:none!important}
+    .projection-steps{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin:0 auto 12px;text-align:center}
+    .projection-steps button,#projection-progressive-toggle{min-height:44px}
     .projection-history{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px;margin:14px auto 0;text-align:center}
     .projection-history button{min-height:44px;padding:8px 16px;font:600 15px "Source Sans 3",sans-serif}
     .projection-history button:disabled{opacity:.42;cursor:not-allowed}
@@ -566,9 +569,28 @@
         <option value="alpha">Orden alfabético</option>
         <option value="rating">Mejor valoradas</option>
         <option value="votes">Más votadas</option>
+        <option value="recent">Explicadas más recientemente</option>
+        <option value="oldest">Explicadas primero</option>
       </select></label>
+      <label id="topic-filter-label" class="word-sort-control hidden" for="topic-filter"><span>Temática</span><select id="topic-filter"><option value="">Todas las temáticas</option></select></label>
       <button id="start-review" class="review-toolbar-button" type="button">Repasar palabras</button>
     </div>
+    <details class="word-accordion" id="dictionary-history-options">
+      <summary><span>Historial y favoritos</span><span class="accordion-symbol" aria-hidden="true"></span></summary>
+      <div class="accordion-content">
+        <div class="teacher-word-actions">
+          <label class="word-sort-control">Fecha de explicación <select id="history-filter">
+            <option value="all">Todas las fechas</option><option value="week">Últimos 7 días</option><option value="month">Últimos 30 días</option><option value="custom">Intervalo personalizado</option><option value="undated">Sin fecha registrada</option>
+          </select></label>
+          <label><input id="favorites-only" type="checkbox"> Solo favoritos <span class="small" id="favorites-count"></span></label>
+        </div>
+        <div id="history-custom" class="teacher-word-actions hidden">
+          <label>Desde <input id="history-start" type="date"></label><label>Hasta <input id="history-end" type="date"></label>
+        </div>
+        <p id="history-status" class="small" role="status" aria-live="polite"></p>
+        <p class="small">Los favoritos se guardan en este dispositivo por usuario y curso; no afectan a las votaciones. Para una evaluación, selecciona sus fechas.</p>
+      </div>
+    </details>
     <details class="word-accordion" open>
       <summary><span>Palabras explicadas en clase</span><span class="accordion-symbol" aria-hidden="true"></span></summary>
       <div class="accordion-content">
@@ -681,7 +703,29 @@
       <div class="teacher-fold-content">
         <p class="section-note">Añade, edita y marca las palabras explicadas. Las fichas nuevas permanecen pendientes hasta que las expliques.</p>
         <div class="admin-dictionary-heading"><button id="teacher-word-add" type="button" class="primary" aria-controls="teacher-word-editor" aria-expanded="false">＋ Añadir palabra</button><span id="admin-word-count" class="small" aria-live="polite"></span></div>
-        <div id="teacher-word-editor" class="hidden">
+        <div class="teacher-word-actions" style="margin-top:12px">
+           <button id="dictionary-backup-export" type="button" class="secondary">Exportar copia del diccionario</button>
+           <span id="dictionary-backup-status" class="small" role="status" aria-live="polite"></span>
+         </div>
+         <p class="small">Incluye fichas explicadas y pendientes, fechas, fotografías, temáticas y vínculos cuando estén disponibles. No incluye votos, alumnado ni credenciales. Guarda el archivo en privado.</p>
+         <details class="teacher-fold" id="dictionary-backup-inspect">
+           <summary>Comprobar una copia guardada</summary>
+           <div class="teacher-fold-content">
+             <p class="small">Compara un archivo JSON con el diccionario actual. Solo permite recuperar fichas ausentes tras una comprobación y confirmación explícitas; nunca sobrescribe las existentes.</p>
+             <label for="dictionary-backup-input">Seleccionar copia del mismo curso</label>
+             <input id="dictionary-backup-input" type="file" accept=".json,application/json">
+             <p id="dictionary-compare-status" class="small" role="status" aria-live="polite"></p>
+             <div id="dictionary-backup-comparison"></div>
+             <div id="dictionary-recovery-panel" class="hidden">
+               <h3>Recuperar fichas ausentes</h3>
+               <p class="small">Selecciona hasta diez fichas. Se conservan sus identificadores y estado de explicación. No recupera votos perdidos, temáticas, vínculos ni programación; no cambia ninguna ficha existente.</p>
+               <div id="dictionary-recovery-items"></div>
+               <button id="dictionary-recovery-apply" type="button" class="secondary" disabled>Comprobar y restaurar selección</button>
+               <p id="dictionary-recovery-status" class="small" role="status" aria-live="polite"></p>
+             </div>
+           </div>
+         </details>
+         <div id="teacher-word-editor" class="hidden">
 
         <form id="teacher-word-form" class="teacher-word-form">
           <h3 id="teacher-word-form-title" class="admin-term">Nueva palabra</h3>
@@ -721,6 +765,38 @@
           <label>Fotografía<select id="admin-word-photo"><option value="all">Todas</option><option value="with">Con fotografía</option><option value="without">Sin fotografía</option></select></label>
         </div>
         <div id="admin-list" class="admin-list"><div class="empty">Cargando palabras…</div></div>
+      </div>
+    </details>
+    <details class="teacher-fold" id="draw-plan-manager">
+      <summary>Programación del sorteo</summary>
+      <div class="teacher-fold-content">
+        <p class="small">Reserva una palabra para una fecha, dale prioridad o exclúyela del sorteo condicionado. No se publicará automáticamente. La programación se guarda en este dispositivo; la revelación manual sigue disponible.</p>
+        <div class="admin-dictionary-tools">
+          <label>Palabra<select id="draw-plan-word"><option value="">Selecciona una palabra pendiente</option></select></label>
+          <label>Preferencia<select id="draw-plan-mode"><option value="normal">Normal</option><option value="priority">Prioritaria</option><option value="excluded">Excluir temporalmente</option></select></label>
+          <label>Reservar hasta<input type="date" id="draw-plan-date"></label>
+        </div>
+        <div class="teacher-word-actions">
+          <button type="button" class="primary" id="draw-plan-save" disabled>Guardar programación</button>
+          <button type="button" class="secondary" id="draw-plan-remove" disabled>Quitar programación</button>
+        </div>
+        <p id="draw-plan-status" class="small" role="status" aria-live="polite"></p>
+        <ul id="draw-plan-list"></ul>
+      </div>
+    </details>
+    <details class="teacher-fold" id="word-metadata-manager">
+      <summary>Temáticas y palabras emparentadas</summary>
+      <div class="teacher-fold-content">
+        <p class="small">Etiquetas y relaciones revisadas por el profesor. Las relaciones son recíprocas y solo se muestran al alumnado cuando ambas fichas están explicadas.</p>
+        <div class="admin-dictionary-tools">
+          <label>Ficha<select id="metadata-source"><option value="">Selecciona una ficha</option></select></label>
+          <label>Temática<select id="metadata-topic"></select></label>
+          <button type="button" class="secondary" id="metadata-add-topic" disabled>Añadir temática</button>
+          <label>Vincular con<select id="metadata-target"><option value="">Selecciona una palabra</option></select></label>
+          <button type="button" class="secondary" id="metadata-add-relation" disabled>Añadir vínculo</button>
+        </div>
+        <p id="metadata-status" class="small" role="status" aria-live="polite"></p>
+        <div id="metadata-current"></div>
       </div>
     </details>
     <details class="teacher-fold">
@@ -776,11 +852,17 @@
         <output id="projection-zoom-value" class="projection-zoom-value" aria-live="polite">100 %</output>
         <button type="button" id="projection-zoom-in" class="secondary" aria-label="Aumentar tamaño de letra" title="Aumentar letra">+</button>
       </div>
+      <button type="button" id="projection-progressive-toggle" class="secondary" aria-pressed="false">Revelación progresiva: no</button>
       <button type="button" id="presentation-close" class="secondary">Salir del modo proyección ✕</button>
     </div>
   </div>
   <div id="presentation-stage" class="presentation-stage">
     <h2 id="projection-heading" class="projection-heading">Última palabra explicada</h2>
+    <div id="projection-steps" class="projection-steps hidden" role="group" aria-label="Revelación progresiva de la ficha">
+      <button id="projection-step-prev" type="button" class="secondary" disabled>Ocultar apartado</button>
+      <output id="projection-step-count" class="projection-history-count" aria-live="polite">—</output>
+      <button id="projection-step-next" type="button" class="primary" disabled>Mostrar apartado</button>
+    </div>
     <div id="projection-word" class="projection-word" aria-live="polite"></div>
     <div class="projection-history" role="group" aria-label="Historial de palabras explicadas">
       <button id="projection-history-prev" class="secondary" type="button" disabled>← Anterior</button>
@@ -788,6 +870,14 @@
       <button id="projection-history-next" class="secondary" type="button" disabled>Siguiente →</button>
     </div>
     <div class="projection-controls">
+      <details class="projection-draw-options">
+        <summary>Opciones del sorteo</summary>
+        <div class="teacher-word-actions" style="justify-content:center;margin-top:8px">
+          <label>Modalidad <select id="projection-draw-mode"><option value="planned">Respetar programación</option><option value="unrestricted">Sin restricciones</option></select></label>
+          <label>Temática <select id="projection-draw-topic"><option value="">Cualquier temática</option></select></label>
+        </div>
+        <p id="projection-draw-info" class="small" aria-live="polite"></p>
+      </details>
       <button id="projection-random" type="button" class="primary" disabled>Revelar palabra al azar</button>
       <p id="projection-count" class="small" aria-live="polite"></p>
       <p id="projection-status" class="small" role="status" aria-live="polite"></p>
@@ -931,16 +1021,20 @@
       : '<div class="empty">Todas las palabras de este curso están explicadas.</div>';
   }
 
+  let pendingLoadGeneration=0;
   async function loadPendingWords() {
-    if(!isTeacher || revealInProgress) return;
+    if(!isTeacher || !currentUser || revealInProgress) return;
+    const generation=++pendingLoadGeneration,user=currentUser.id;
+    const valid=()=>isTeacher&&currentUser?.id===user&&generation===pendingLoadGeneration&&!revealInProgress;
     try {
       const rows=await fetchPendingCandidates();
-      if(!isTeacher || revealInProgress) return;
+      if(!valid()) return;
       pendingWords=rows;
       renderPendingWords();
+      renderDrawEditor();
       updateProjectionControls();
     } catch(error) {
-      if(!isTeacher) return;
+      if(!valid()) return;
       pendingWords=[];
       $("pending-list").innerHTML='<div class="empty">No se han podido cargar las palabras pendientes.</div>';
       if($("presentation-dialog").open) {
@@ -971,10 +1065,114 @@
       .sort((a,b)=>a.term.localeCompare(b.term,"es"));
   }
 
+  // Teacher-only plan, independent of server records and votes.
+  function validateDrawPlan(plan) {
+    if(!plan||plan.version!==1||!Array.isArray(plan.rows))throw new Error("Programación incompatible.");
+    const seen=new Set();
+    return {version:1,rows:plan.rows.map(r=>{
+      if(!r||typeof r.id!=="string"||!r.id||seen.has(r.id)||!["normal","priority","excluded"].includes(r.mode)
+        || !(r.date===""||validLectiveDate(r.date)) || (r.mode==="excluded"&&r.date!==""))
+        throw new Error("La programación contiene un registro inválido.");
+      seen.add(r.id);return {id:r.id,mode:r.mode,date:r.date};
+    }).sort((a,b)=>a.id.localeCompare(b.id))};
+  }
+  function drawPlanKey(course=SITE_COURSE_ID){return "palabra-draw-plan-v1:"+course;}
+  function readDrawPlan(course=SITE_COURSE_ID){
+    const raw=localStorage.getItem(drawPlanKey(course));
+    return raw===null?{version:1,rows:[]}:validateDrawPlan(JSON.parse(raw));
+  }
+  function chooseDrawPool(candidates,plan,mode,topic,topics,today) {
+    if(mode==="unrestricted")return candidates.slice();
+    const records=new Map(plan.rows.map(r=>[r.id,r]));
+    const tagged=new Set(topics.filter(r=>r.topic===topic).map(r=>r.course_word_id));
+    const eligible=candidates.filter(w=>{
+      const r=records.get(w.id);
+      return (!topic||tagged.has(w.id))&&r?.mode!=="excluded"&&(!r?.date||r.date<=today);
+    });
+    const reserved=eligible.filter(w=>records.get(w.id)?.date);
+    if(reserved.length){
+      const first=reserved.map(w=>records.get(w.id).date).sort()[0];
+      return reserved.filter(w=>records.get(w.id).date===first);
+    }
+    const priority=eligible.filter(w=>records.get(w.id)?.mode==="priority");
+    return priority.length?priority:eligible;
+  }
+  function renderDrawEditor(reset=false){
+    if(!isTeacher||!$("draw-plan-manager").open)return;
+    const source=$("draw-plan-word"),previous=source.value;
+    const draftId=source.dataset.editingId||"";
+    const draftMode=$("draw-plan-mode").value,draftDate=$("draw-plan-date").value;
+    source.replaceChildren(new Option("Selecciona una palabra pendiente",""));
+    for(const word of pendingWords)source.add(new Option(plainWordText(word.term),word.id));
+    source.value=pendingWords.some(w=>w.id===previous)?previous:"";
+    let plan;
+    try{plan=readDrawPlan();}
+    catch(_){$("draw-plan-status").textContent="No se puede leer la programación. No se sobrescribirá.";plan=null;}
+    const r=plan?.rows.find(r=>r.id===source.value);
+    const preserve=!reset&&source.value&&source.value===draftId;
+    $("draw-plan-mode").value=preserve?draftMode:r?.mode||"normal";
+    $("draw-plan-date").value=preserve?draftDate:r?.date||"";
+    source.dataset.editingId=source.value;
+    $("draw-plan-date").disabled=$("draw-plan-mode").value==="excluded";
+    $("draw-plan-save").disabled=!plan||!source.value||revealInProgress||dictionaryBackupBusy;
+    $("draw-plan-remove").disabled=!plan||!r||revealInProgress||dictionaryBackupBusy;
+    const list=$("draw-plan-list");list.replaceChildren();
+    if(!plan)return;
+    const names=new Map(pendingWords.map(w=>[w.id,plainWordText(w.term)]));
+    for(const row of plan.rows){
+      if(!names.has(row.id))continue;
+      const item=document.createElement("li");
+      item.textContent=names.get(row.id)+" — "+[row.mode==="excluded"?"Excluida":row.mode==="priority"?"Prioritaria":"Programada",row.date].filter(Boolean).join(" · ");
+      list.append(item);
+    }
+  }
+  function saveDrawPlan(remove=false){
+    if(!isTeacher||!currentUser||revealInProgress||dictionaryBackupBusy)return;
+    const id=$("draw-plan-word").value;
+    if(!pendingWords.some(w=>w.id===id))return;
+    try{
+      const current=readDrawPlan(),mode=$("draw-plan-mode").value,date=mode==="excluded"?"":$("draw-plan-date").value;
+      const rows=current.rows.filter(r=>r.id!==id);
+      if(!remove&&(mode!=="normal"||date))rows.push({id,mode,date});
+      const next=validateDrawPlan({version:1,rows});
+      localStorage.setItem(drawPlanKey(),JSON.stringify(next));
+      $("draw-plan-status").textContent=remove?"Programación retirada.":"Programación guardada en este dispositivo.";
+      renderDrawEditor(true);updateProjectionControls();
+    }catch(_){$("draw-plan-status").textContent="No se pudo guardar. No se ha modificado el diccionario.";}
+  }
+  function drawTopicOptions(){
+    const select=$("projection-draw-topic"),previous=select.value;
+    const available=WORD_TOPICS.filter(topic=>metadataTopics.some(r=>r.topic===topic&&pendingWords.some(w=>w.id===r.course_word_id)));
+    select.replaceChildren(new Option("Cualquier temática",""));
+    for(const topic of available)select.add(new Option(topic,topic));
+    if(previous&&!available.includes(previous))select.add(new Option(previous+" (sin candidatas)",previous));
+    select.value=previous;
+    select.disabled=revealInProgress||$("projection-draw-mode").value==="unrestricted";
+  }
+  async function selectDrawCandidates(candidates){
+    const mode=$("projection-draw-mode").value,topic=$("projection-draw-topic").value;
+    $("projection-draw-mode").disabled=true;
+    $("projection-draw-topic").disabled=true;
+    if(mode==="unrestricted")return candidates.slice();
+    const plan=readDrawPlan();
+    const topics=topic?await readMetadataRows("course_word_topics","course_word_id,topic",["course_word_id","topic"],SITE_COURSE_ID):[];
+    return chooseDrawPool(candidates,plan,mode,topic,topics,lectiveToday());
+  }
+
   function updateProjectionControls() {
     const button=$("projection-random");
     const count=pendingWords.length;
-    button.disabled=!isTeacher || revealInProgress || count===0;
+    let pool=[];
+    $("projection-draw-mode").disabled=revealInProgress;
+    drawTopicOptions();
+    const info=$("projection-draw-info");
+    try{
+      const mode=$("projection-draw-mode").value,topic=$("projection-draw-topic").value;
+      if(mode==="planned"&&topic&&!metadataReady)throw new Error("No se pudo comprobar la temática.");
+      pool=chooseDrawPool(pendingWords,mode==="unrestricted"?{rows:[]}:readDrawPlan(),mode,topic,metadataTopics,lectiveToday());
+      info.textContent=pool.length+" candidatas de "+count+(pool.length===0&&count?" · Revisa la programación o la temática.":".");
+    }catch(_){info.textContent="No se pudo comprobar la programación. El sorteo condicionado está desactivado.";}
+    button.disabled=!isTeacher || revealInProgress || pool.length===0;
     $("projection-count").textContent=count===0
       ? "No quedan palabras pendientes para revelar."
       : count+" "+(count===1?"palabra pendiente":"palabras pendientes")+".";
@@ -985,7 +1183,53 @@
   let projectionHistoryHasMore=false, projectionHistoryLoading=false, projectionHistoryNeedsRefresh=false;
   let projectionHistoryGeneration=0;
 
+  // Visual-only presentation state. No database or publication mutations.
+  let projectionProgressive=false, projectionStep=0, projectionSlideId=null;
+  function projectionStepGroups() {
+    const card=$("projection-word").querySelector(".pending-face-back, .word-card");
+    if(!card) return [];
+    const groups=[];
+    for(const child of card.children) {
+      if(child.classList.contains("entry-label") && child.nextElementSibling?.classList.contains("entry-text"))
+        groups.push({label:child.textContent,nodes:[child,child.nextElementSibling]});
+    }
+    const extras=Array.from(card.children).filter(el=>el.matches(".small, .projection-photo"));
+    if(groups.length) groups[groups.length-1].nodes.push(...extras);
+    else if(extras.length) groups.push({label:"Información",nodes:extras});
+    return groups;
+  }
+  function updateProjectionSteps() {
+    const groups=projectionStepGroups();
+    // An empty/loading card must not reset the current slide's step.
+    if(groups.length) projectionStep=Math.min(projectionStep,groups.length);
+    groups.forEach((group,index)=>group.nodes.forEach(node=>{
+      node.classList.toggle("projection-step-hidden",projectionProgressive && index>=projectionStep);
+      if(projectionProgressive && index>=projectionStep && node.tagName==="DETAILS") node.open=false;
+    }));
+    const busy=revealInProgress || projectionHistoryLoading;
+    const toggle=$("projection-progressive-toggle");
+    toggle.disabled=busy;
+    toggle.setAttribute("aria-pressed",String(projectionProgressive));
+    toggle.textContent=projectionProgressive?"Revelación progresiva: sí":"Revelación progresiva: no";
+    $("projection-steps").classList.toggle("hidden",!projectionProgressive || !groups.length);
+    $("projection-step-prev").disabled=busy || projectionStep===0;
+    $("projection-step-next").disabled=busy || projectionStep>=groups.length;
+    $("projection-step-count").textContent=groups.length?(projectionStep+1)+" / "+(groups.length+1):"—";
+    $("projection-step-next").textContent=projectionStep<groups.length?"Mostrar "+groups[projectionStep].label.toLocaleLowerCase("es"):"Ficha completa";
+  }
+  function setProjectionSlide(id) {
+    if(id!==projectionSlideId) projectionStep=0;
+    projectionSlideId=id;
+    updateProjectionSteps();
+  }
+  function moveProjectionStep(delta) {
+    if(!isTeacher || !$("presentation-dialog").open || !projectionProgressive || revealInProgress || projectionHistoryLoading) return;
+    projectionStep=Math.max(0,Math.min(projectionStepGroups().length,projectionStep+delta));
+    updateProjectionSteps();
+  }
+
   function updateProjectionHistoryControls() {
+    updateProjectionSteps();
     const available=isTeacher && $("presentation-dialog").open && !revealInProgress && !projectionHistoryLoading;
     const older=projectionHistoryNeedsRefresh
       ? projectionHistory.length>0
@@ -1006,6 +1250,7 @@
     if(!row?.words || !row.explained) return;
     projectionHistoryIndex=index;
     $("projection-word").innerHTML='<article class="word-card">'+projectionExplanationMarkup(row.words)+'</article>';
+    setProjectionSlide(row.id);
     $("projection-heading").textContent=index===0?"Última palabra explicada":"Palabra explicada anteriormente";
     $("presentation-dialog").scrollTop=0;
     updateProjectionHistoryControls();
@@ -1102,12 +1347,13 @@
     if(!isTeacher || !currentUser || revealInProgress) return;
     const dialog=$("presentation-dialog");
     $("projection-word").innerHTML='<p class="empty">Cargando última palabra explicada…</p>';
+    setProjectionSlide(null);
     $("projection-status").textContent="";
     $("projection-history-prev").disabled=true;
     $("projection-history-next").disabled=true;
     $("projection-random").disabled=true;
     if(!dialog.open) dialog.showModal();
-    await Promise.allSettled([loadLastExplainedForProjection(),loadPendingWords()]);
+    await Promise.allSettled([loadLastExplainedForProjection(),loadPendingWords(),loadWordMetadata()]);
     if(isTeacher && dialog.open) updateProjectionControls();
   }
 
@@ -1130,9 +1376,16 @@
         status.textContent="Todas las palabras de este curso están explicadas.";
         return;
       }
-      const word=candidates[randomPendingIndex(candidates.length)];
+      const eligible=await selectDrawCandidates(candidates);
+      if(!isTeacher||!currentUser||!$("presentation-dialog").open)return;
+      if(!eligible.length){
+        status.textContent="Ninguna palabra cumple las condiciones del sorteo.";
+        return;
+      }
+      const word=eligible[randomPendingIndex(eligible.length)];
       const container=$("projection-word");
       container.innerHTML=pendingCardMarkup(word,false);
+      setProjectionSlide(null);
       const card=container.querySelector(".pending-card");
       // El giro presenta primero el título, sin mostrar ninguna explicación aún.
       await updateWordPublication(word.id,true);
@@ -1140,6 +1393,7 @@
       back.className="pending-face pending-face-back";
       back.innerHTML=projectionExplanationMarkup(word);
       card.querySelector(".pending-card-inner").append(back);
+      setProjectionSlide(word.id);
       if(!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         await new Promise(resolve=>setTimeout(resolve,350));
       }
@@ -1558,15 +1812,46 @@
     $("tab-pending").addEventListener("click", () => switchTab("pending"));
     $("teacher-projection-open").addEventListener("click", () => void openProjectionMode());
     $("tab-personal").addEventListener("click", () => switchTab("personal"));
-    $("course-select").addEventListener("change", async e => { if(isTeacher && !closeTeacherWordEditor(false)){e.target.value=selectedCourse;return;} selectedCourse=e.target.value; await loadEntries(); if(student) await loadStudentProposals(); if(isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); } });
+    $("course-select").addEventListener("change", async e => { if(isTeacher && !closeTeacherWordEditor(false)){e.target.value=selectedCourse;return;} stopReview(); selectedCourse=e.target.value; await loadEntries(); if(student) await loadStudentProposals(); if(isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); } });
     $("rank-course-select").addEventListener("change", async e => { await loadRankings(e.target.value); });
     $("search").addEventListener("input", renderEntries);
     $("word-sort").addEventListener("change", renderEntries);
+    for(const id of ["history-filter","history-start","history-end"])$(id).addEventListener("change",updateHistoryControls);
+    $("favorites-only").addEventListener("change",renderEntries);
+    window.addEventListener("storage",event=>{if(event.key===favoritesKey()){updateFavoriteControls();renderEntries();if($("entry-dialog").open)openEntry($("entry-dialog").dataset.wordId);}});
+    $("topic-filter").addEventListener("change",renderEntries);
+    $("projection-draw-mode").addEventListener("change",updateProjectionControls);
+    $("projection-draw-topic").addEventListener("change",updateProjectionControls);
+    $("draw-plan-manager").addEventListener("toggle",()=>{if(isTeacher&&$("draw-plan-manager").open)void loadPendingWords();});
+    $("draw-plan-word").addEventListener("change",()=>renderDrawEditor(true));
+    $("draw-plan-mode").addEventListener("change",()=>{
+      const excluded=$("draw-plan-mode").value==="excluded";
+      $("draw-plan-date").disabled=excluded;if(excluded)$("draw-plan-date").value="";
+    });
+    $("draw-plan-save").addEventListener("click",()=>saveDrawPlan(false));
+    $("draw-plan-remove").addEventListener("click",()=>saveDrawPlan(true));
+    $("word-metadata-manager").addEventListener("toggle",async()=>{
+      if(!isTeacher||!$("word-metadata-manager").open)return;
+      await loadAdminEntries();
+      const ready=await loadWordMetadata();
+      if(isTeacher&&$("word-metadata-manager").open){$("metadata-status").textContent=ready?"":"Metadatos no disponibles. El diccionario original sigue intacto.";renderEntries();}
+    });
+    $("metadata-source").addEventListener("change",renderMetadataEditor);
+    $("metadata-add-topic").addEventListener("click",()=>void mutateMetadata("topic",true,$("metadata-topic").value,$("metadata-source").value));
+    $("metadata-add-relation").addEventListener("click",()=>void mutateMetadata("relation",true,$("metadata-target").value,$("metadata-source").value));
 
     $("pending-list").addEventListener("click",event=>{
       const button=event.target.closest("button");
       if(button?.dataset.revealId) void revealPendingWord(button.dataset.revealId,button);
     });
+    $("projection-progressive-toggle").addEventListener("click",()=>{
+      if(!isTeacher || !$("presentation-dialog").open || revealInProgress || projectionHistoryLoading) return;
+      projectionProgressive=!projectionProgressive;
+      projectionStep=0;
+      updateProjectionSteps();
+    });
+    $("projection-step-prev").addEventListener("click",()=>moveProjectionStep(-1));
+    $("projection-step-next").addEventListener("click",()=>moveProjectionStep(1));
     $("projection-random").addEventListener("click",()=>void revealRandomPendingWord());
     $("projection-history-prev").addEventListener("click",()=>void moveProjectionHistory(1));
     $("projection-history-next").addEventListener("click",()=>void moveProjectionHistory(-1));
@@ -1605,6 +1890,9 @@
     $("teacher-word-photo-remove").addEventListener("click",()=>{if(!teacherWordSaving){setTeacherPhoto();renderTeacherWordPreview();}});
     $("teacher-word-form").addEventListener("submit",event=>void saveTeacherWord(event));
     $("teacher-word-new").addEventListener("click",resetTeacherWordForm);
+    $("dictionary-backup-input").addEventListener("change",event=>void inspectDictionaryBackup(event));
+    $("dictionary-recovery-apply").addEventListener("click",()=>void restoreMissingDictionaryRows());
+    $("dictionary-backup-export").addEventListener("click",()=>void exportDictionaryBackup());
     $("teacher-word-add").addEventListener("click",resetTeacherWordForm);
     $("teacher-word-close").addEventListener("click",()=>closeTeacherWordEditor());
     $("teacher-word-manager").querySelector("summary").addEventListener("click",event=>{
@@ -1633,6 +1921,7 @@
       if (student) { await loadEntries(); await loadStudentProposals(); }
       if (isTeacher) { await loadAdminEntries(); await loadTeacherReports(); await loadTeacherProposals(); }
     }
+    await loadWordMetadata();
     await loadRankings(selectedCourse);
     renderEntries();
     if (qrAccessCode) {
@@ -1673,24 +1962,170 @@
     await loadEntries();
   }
 
-  async function loadEntries() {
-    $("cards").innerHTML='<div class="empty">Cargando las fichas…</div>';
-    const {data,error}=await client.from("course_words")
-      .select("id,course_id,words(id,term,origin,definition,story,photo_data)")
-      .eq("course_id",selectedCourse).eq("explained",true);
-    if(error) { $("cards").innerHTML='<div class="empty">No se han podido cargar las fichas.</div>'; return; }
-    entries=(data||[]).filter(row=>row.words).map(row=>({...row.words,...row})).sort((a,b)=>a.term.localeCompare(b.term,"es"));
-    if($("entry-dialog").open && !entries.some(e=>e.id===$("entry-dialog").dataset.wordId)) $("entry-dialog").close();
-    myVotes = new Map();
-    if (student) {
-      const {data: ownVotes, error: votesError} = await client.from("votes")
-        .select("course_word_id,rating").eq("student_id", student.id);
-      if (!votesError) (ownVotes || []).forEach(v => myVotes.set(v.course_word_id, Number(v.rating)));
+  // Optional additive metadata. Failure or absence of the tables never blocks the original dictionary.
+  const WORD_TOPICS=["Mitología","Historia","Literatura","Filosofía","Religión","Política y sociedad","Lengua y retórica","Medicina","Biología y zoología","Ciencia y técnica","Arte y arquitectura","Geografía","Derecho","Vida cotidiana","Otras"];
+  let metadataTopics=[],metadataRelations=[],metadataReady=false,metadataGeneration=0,metadataBusy=false;
+  function canonicalRelation(a,b) { return a===b?null:a<b?[a,b]:[b,a]; }
+  function relatedPublished(id,relations,words) {
+    const ids=new Set();
+    for(const row of relations){
+      if(row.left_id===id) ids.add(row.right_id);
+      if(row.right_id===id) ids.add(row.left_id);
     }
-    $("course-select").value=selectedCourse;
-    $("course-caption").textContent="Curso académico "+selectedCourseName()+".";
-    renderEntries();
-    renderPersonalRanking();
+    return words.filter(word=>ids.has(word.id)).sort((a,b)=>a.term.localeCompare(b.term,"es"));
+  }
+  async function readMetadataRows(table,fields,order,course) {
+    const result=[];
+    let expected=null;
+    for(let start=0;;start+=200){
+      let query=client.from(table).select(fields,{count:"exact"}).eq("course_id",course);
+      for(const field of order) query=query.order(field,{ascending:true});
+      const {data,error,count}=await query.range(start,start+199);
+      if(error) throw error;
+      if(!Array.isArray(data)||!Number.isSafeInteger(count)||count<0) throw new Error("No se pudo verificar el recuento.");
+      if(expected===null) expected=count;
+      if(count!==expected||data.length!==Math.min(200,Math.max(0,expected-start))) throw new Error("Los metadatos han cambiado.");
+      result.push(...data);
+      if(result.length===expected) return result;
+    }
+  }
+  async function loadWordMetadata() {
+    const generation=++metadataGeneration,course=selectedCourse,user=currentUser?.id,teacher=isTeacher;
+    const valid=()=>generation===metadataGeneration&&course===selectedCourse&&user===currentUser?.id&&teacher===isTeacher;
+    try{
+      const [topics,relations]=await Promise.all([
+        readMetadataRows("course_word_topics","course_word_id,topic",["course_word_id","topic"],course),
+        readMetadataRows("course_word_relations","left_id,right_id",["left_id","right_id"],course)
+      ]);
+      if(!valid()) return false;
+      metadataTopics=topics.filter(row=>WORD_TOPICS.includes(row.topic));
+      metadataRelations=relations;
+      metadataReady=true;
+    }catch(error){
+      if(!valid()) return false;
+      metadataTopics=[];metadataRelations=[];metadataReady=false;
+    }
+    const available=WORD_TOPICS.filter(topic=>metadataTopics.some(row=>row.topic===topic&&entries.some(e=>e.id===row.course_word_id)));
+    const select=$("topic-filter"),previous=select.value;
+    select.replaceChildren(new Option("Todas las temáticas",""));
+    for(const topic of available) select.add(new Option(topic,topic));
+    select.value=available.includes(previous)?previous:"";
+    $("topic-filter-label").classList.toggle("hidden",!metadataReady||!available.length);
+    renderMetadataEditor();
+    if(isTeacher&&$("presentation-dialog").open)updateProjectionControls();
+    return metadataReady;
+  }
+  function renderMetadataEditor() {
+    const panel=$("word-metadata-manager");
+    if(!isTeacher||!panel.open) return;
+    const source=$("metadata-source"),target=$("metadata-target"),topic=$("metadata-topic");
+    const rows=[...adminWordRows.values()].sort((a,b)=>a.words.term.localeCompare(b.words.term,"es"));
+    const selected=source.value, selectedTarget=target.value;
+    source.replaceChildren(new Option("Selecciona una ficha",""));
+    for(const row of rows) source.add(new Option(plainWordText(row.words.term),row.id));
+    source.value=rows.some(row=>row.id===selected)?selected:"";
+    target.replaceChildren(new Option("Selecciona una palabra emparentada",""));
+    for(const row of rows) if(row.id!==source.value) target.add(new Option(plainWordText(row.words.term),row.id));
+    target.value=rows.some(row=>row.id===selectedTarget)&&selectedTarget!==source.value?selectedTarget:"";
+    if(!topic.options.length) for(const value of WORD_TOPICS) topic.add(new Option(value,value));
+    for(const id of ["metadata-add-topic","metadata-add-relation"]) $(id).disabled=!metadataReady||metadataBusy||!source.value;
+    const list=$("metadata-current");
+    list.replaceChildren();
+    if(!metadataReady||!source.value)return;
+    const add=(text,action)=>{
+      const row=document.createElement("div"),name=document.createElement("span"),button=document.createElement("button");
+      row.className="teacher-word-actions";name.textContent=text;button.type="button";button.className="secondary";button.textContent="Quitar";
+      button.disabled=metadataBusy;button.addEventListener("click",action);row.append(name,button);list.append(row);
+    };
+    for(const row of metadataTopics.filter(row=>row.course_word_id===source.value))
+      add("Tema: "+row.topic,()=>void mutateMetadata("topic",false,row.topic,source.value));
+    for(const word of relatedPublished(source.value,metadataRelations,rows.map(row=>({id:row.id,term:row.words.term}))))
+      add("Vínculo: "+plainWordText(word.term),()=>void mutateMetadata("relation",false,word.id,source.value));
+  }
+  async function mutateMetadata(kind,insert,value,id) {
+    if(!isTeacher||!currentUser||!metadataReady||metadataBusy||dictionaryBackupBusy||!adminWordRows.has(id))return;
+    if(kind==="topic"&&!WORD_TOPICS.includes(value))return;
+    if(kind==="relation"&&(!adminWordRows.has(value)||value===id))return;
+    if(kind!=="topic"&&kind!=="relation")return;
+    const course=selectedCourse,user=currentUser.id;
+    const pair=kind==="relation"?canonicalRelation(id,value):null;
+    const table=kind==="topic"?"course_word_topics":"course_word_relations";
+    const row=kind==="topic"?{course_id:course,course_word_id:id,topic:value}:{course_id:course,left_id:pair[0],right_id:pair[1]};
+    if(insert && (kind==="topic"?metadataTopics.some(r=>r.course_word_id===id&&r.topic===value):metadataRelations.some(r=>r.left_id===pair[0]&&r.right_id===pair[1])))return;
+    metadataBusy=true;renderMetadataEditor();
+    const status=$("metadata-status");status.textContent="Guardando metadatos…";
+    try{
+      let query=client.from(table);
+      if(insert)query=query.insert(row);
+      else{
+        query=query.delete();
+        for(const [key,val] of Object.entries(row))query=query.eq(key,val);
+      }
+      const {error}=await query.select(kind==="topic"?"course_word_id,topic":"left_id,right_id").single();
+      if(error)throw error;
+      if(!isTeacher||currentUser?.id!==user||selectedCourse!==course)return;
+      const ready=await loadWordMetadata();
+      if(!isTeacher||currentUser?.id!==user||selectedCourse!==course)return;
+      status.textContent=ready?"Metadatos guardados.":"Guardados; no se pudo actualizar la vista.";
+      renderEntries();
+    }catch(error){
+      if(isTeacher&&currentUser?.id===user&&selectedCourse===course)status.textContent="No se pudo confirmar el cambio. Actualiza la lista.";
+    }finally{metadataBusy=false;renderMetadataEditor();}
+  }
+  function entryMetadataMarkup(entry) {
+    if(!metadataReady)return "";
+    const topics=metadataTopics.filter(row=>row.course_word_id===entry.id).map(row=>row.topic);
+    const related=relatedPublished(entry.id,metadataRelations,entries);
+    return (topics.length?'<div class="entry-label">Temáticas</div><p class="small">'+topics.map(escapeHtml).join(" · ")+'</p>':'')+
+      (related.length?'<div class="entry-label">Palabras emparentadas</div><div class="teacher-word-actions">'+related.map(word=>'<button type="button" class="secondary" data-related-entry="'+escapeHtml(word.id)+'">'+formatTerm(word.term)+'</button>').join("")+'</div>':'');
+  }
+
+  let dictionaryLoadGeneration=0,dictionaryReadState="idle",dictionaryLoadedOwner=null;
+  async function loadEntries() {
+    const generation=++dictionaryLoadGeneration,course=selectedCourse,user=currentUser?.id,studentId=student?.id,teacher=isTeacher;
+    const valid=()=>generation===dictionaryLoadGeneration&&course===selectedCourse&&user===currentUser?.id&&studentId===student?.id&&teacher===isTeacher;
+    const owner=JSON.stringify([course,user,studentId,teacher]);
+    if(dictionaryReadState!=="ready"||dictionaryLoadedOwner!==owner){
+      dictionaryReadState="loading";
+      entries=[];myVotes=new Map();
+      if($("entry-dialog").open)$("entry-dialog").close();
+      if(reviewDeck.length)stopReview();
+      renderEntries();renderPersonalRanking();
+    }
+    const fail=()=>{
+      if(!valid())return false;
+      dictionaryReadState="error";dictionaryLoadedOwner=null;
+      entries=[];myVotes=new Map();
+      if($("entry-dialog").open)$("entry-dialog").close();
+      if(reviewDeck.length)stopReview();
+      renderEntries();renderPersonalRanking();
+      return false;
+    };
+    try{
+      const {data,error}=await client.from("course_words")
+        .select("id,course_id,explained_at,words(id,term,origin,definition,story,photo_data)")
+        .eq("course_id",course).eq("explained",true);
+      if(!valid())return false;
+      if(error||!Array.isArray(data))return fail();
+      const nextEntries=data.filter(row=>row.words).map(row=>({...row.words,...row})).sort((a,b)=>a.term.localeCompare(b.term,"es"));
+      const nextVotes=new Map();
+      if(studentId){
+        const {data:ownVotes,error:votesError}=await client.from("votes")
+          .select("course_word_id,rating").eq("student_id",studentId);
+        if(!valid())return false;
+        if(!votesError)(ownVotes||[]).forEach(v=>nextVotes.set(v.course_word_id,Number(v.rating)));
+      }
+      entries=nextEntries;myVotes=nextVotes;
+      if($("entry-dialog").open && !entries.some(e=>e.id===$("entry-dialog").dataset.wordId)) $("entry-dialog").close();
+      if(reviewDeck.some(w=>!entries.some(e=>e.id===w.id)))stopReview();
+      $("course-select").value=course;
+      $("course-caption").textContent="Curso académico "+selectedCourseName()+".";
+      dictionaryReadState="ready";dictionaryLoadedOwner=owner;
+      await loadWordMetadata();
+      if(!valid())return false;
+      renderEntries();renderPersonalRanking();
+      return true;
+    }catch(error){console.warn("No se pudieron consultar las fichas:",error);return fail();}
   }
 
   async function checkStudentLink() {
@@ -1714,14 +2149,20 @@
   }
 
   async function findLinkedStudent() {
-    const {data,error}=await client.from("students").select("id,course_id,student_group,display_name").eq("auth_user_id",currentUser.id).maybeSingle();
+    const user=currentUser?.id;
+    if(!user)return;
+    const {data,error}=await client.from("students").select("id,course_id,student_group,display_name").eq("auth_user_id",user).maybeSingle();
+    if(currentUser?.id!==user)return;
     if(error) { console.warn(error); return; }
     student=data||null;
     updateStudentUI();
   }
 
   async function findLinkedTeacher() {
-    const {data,error}=await client.from("teacher_admins").select("auth_user_id").maybeSingle();
+    const user=currentUser?.id;
+    if(!user)return;
+    const {data,error}=await client.from("teacher_admins").select("auth_user_id").eq("auth_user_id",user).maybeSingle();
+    if(currentUser?.id!==user)return;
     if(error) { console.warn("No se ha podido comprobar el acceso de profesor:",error); return; }
     isTeacher=!!data;
     updateTeacherUI();
@@ -1752,6 +2193,8 @@
   }
 
   function updateTeacherUI() {
+    updateFavoriteControls(true);
+    if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     if(!isTeacher) { visibleStudentCodes.clear(); $("student-code-result").replaceChildren(); $("student-code-result").classList.add("hidden"); $("teacher-students").replaceChildren(); }
     $("teacher-access").classList.toggle("hidden",isTeacher);
     $("teacher-admin").classList.toggle("hidden",!isTeacher);
@@ -1760,7 +2203,17 @@
     if(!isTeacher) {
       resetLective();
       pendingWords=[];
+      $("draw-plan-manager").open=false;
+      $("draw-plan-word").replaceChildren(new Option("Selecciona una palabra pendiente",""));
+      delete $("draw-plan-word").dataset.editingId;
+      $("draw-plan-list").replaceChildren();$("draw-plan-status").textContent="";
+      $("draw-plan-date").value="";$("draw-plan-mode").value="normal";
+      $("projection-draw-mode").value="planned";$("projection-draw-topic").replaceChildren(new Option("Cualquier temática",""));
       adminWordRows.clear();
+      metadataGeneration++;metadataReady=false;metadataTopics=[];metadataRelations=[];
+      $("word-metadata-manager").open=false;
+      $("metadata-source").replaceChildren();$("metadata-target").replaceChildren();$("metadata-current").replaceChildren();$("metadata-status").textContent="";
+      $("topic-filter").replaceChildren(new Option("Todas las temáticas",""));$("topic-filter-label").classList.add("hidden");
       editingTeacherCourseWordId=null;
       $("teacher-word-form").reset();
       setTeacherPhoto();
@@ -1774,8 +2227,14 @@
       $("admin-word-state").value="all";
       $("admin-word-photo").value="all";
       $("admin-word-count").textContent="";
+      clearRecoveryPreview();
+      $("dictionary-backup-status").textContent="";
+      $("dictionary-backup-input").value="";
+      $("dictionary-compare-status").textContent="";
+      $("dictionary-backup-comparison").replaceChildren();
+      $("dictionary-backup-inspect").open=false;
       $("admin-list").replaceChildren();
-      adminLoadGeneration++;
+      adminLoadGeneration++;pendingLoadGeneration++;
       renderTeacherWordPreview();
       $("pending-list").replaceChildren();
       $("teacher-visit-count").textContent="—";
@@ -1953,6 +2412,322 @@
     }
   }
 
+  // Read-only, course-scoped backup, independent of UI filters.
+  let dictionaryBackupBusy=false;
+  async function readDictionaryBackup(course,userId) {
+    const rows=[], ids=new Set(), pageSize=50;
+    let expected=null;
+    for(let offset=0;;offset+=pageSize) {
+      if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course)
+        throw new Error("La sesión o el curso han cambiado.");
+      const {data,error,count}=await client.from("course_words")
+        .select("id,course_id,explained,explained_at,words(id,term,origin,definition,story,photo_data,created_at)",{count:"exact"})
+        .eq("course_id",course).order("id",{ascending:true}).range(offset,offset+pageSize-1);
+      if(error) throw error;
+      if(!Number.isSafeInteger(count) || count<0 || !Array.isArray(data))
+        throw new Error("No se pudo verificar el número de fichas.");
+      if(expected===null) expected=count;
+      if(count!==expected || data.length!==Math.min(pageSize,Math.max(0,expected-offset)))
+        throw new Error("El diccionario ha cambiado durante la exportación.");
+      for(const row of data) {
+        const word=row.words;
+        if(!row.id || ids.has(row.id) || row.course_id!==course || typeof row.explained!=="boolean"
+          || !word?.id || typeof word.term!=="string")
+          throw new Error("Se ha detectado una ficha incompleta o duplicada.");
+        ids.add(row.id);
+        rows.push({id:row.id,course_id:row.course_id,explained:row.explained,explained_at:row.explained_at??null,
+          words:{id:word.id,term:word.term,origin:word.origin??null,definition:word.definition??null,
+            story:word.story??null,photo_data:word.photo_data??null,...(word.created_at?{created_at:word.created_at}:{})}});
+      }
+      if(rows.length===expected) break;
+    }
+    return rows;
+  }
+  async function readBackupMetadata(course,userId) {
+    if(!isTeacher||currentUser?.id!==userId||selectedCourse!==course) throw new Error("La sesión o el curso han cambiado.");
+    const results=await Promise.allSettled([
+      readMetadataRows("course_word_topics","course_word_id,topic",["course_word_id","topic"],course),
+      readMetadataRows("course_word_relations","left_id,right_id",["left_id","right_id"],course)
+    ]);
+    // Only the known schema-not-installed case allows the old v1 format.
+    const absent=r=>r.status==="rejected"&&["42P01","PGRST205"].includes(r.reason?.code);
+    if(results.every(absent)) return null;
+    if(results.some(r=>r.status!=="fulfilled"))throw new Error("No se pudieron leer todos los metadatos.");
+    if(!isTeacher||currentUser?.id!==userId||selectedCourse!==course) throw new Error("La sesión o el curso han cambiado.");
+    return {topics:results[0].value,relations:results[1].value};
+  }
+  function validateBackupMetadata(metadata,rows) {
+    if(!metadata||!Array.isArray(metadata.topics)||!Array.isArray(metadata.relations))throw new Error("Metadatos incompletos.");
+    const ids=new Set(rows.map(r=>r.id)),seen=new Set();
+    const topics=metadata.topics.map(r=>{
+      if(!r||!ids.has(r.course_word_id)||!WORD_TOPICS.includes(r.topic))throw new Error("Temática inválida.");
+      const key=JSON.stringify([r.course_word_id,r.topic]);if(seen.has(key))throw new Error("Temática duplicada.");seen.add(key);
+      return {course_word_id:r.course_word_id,topic:r.topic};
+    });
+    seen.clear();
+    const relations=metadata.relations.map(r=>{
+      if(!r||!ids.has(r.left_id)||!ids.has(r.right_id)||r.left_id>=r.right_id)throw new Error("Vínculo inválido.");
+      const key=JSON.stringify([r.left_id,r.right_id]);if(seen.has(key))throw new Error("Vínculo duplicado.");seen.add(key);
+      return {left_id:r.left_id,right_id:r.right_id};
+    });
+    return {topics,relations};
+  }
+  function compareBackupMetadata(saved,live) {
+    const diff=(a,b,key)=>{
+      const x=new Set(a.map(key)),y=new Set(b.map(key));
+      return {missing:[...x].filter(k=>!y.has(k)).length,added:[...y].filter(k=>!x.has(k)).length};
+    };
+    return {topics:diff(saved.topics,live.topics,r=>JSON.stringify([r.course_word_id,r.topic])),
+      relations:diff(saved.relations,live.relations,r=>JSON.stringify([r.left_id,r.right_id]))};
+  }
+  async function exportDictionaryBackup() {
+    if(!isTeacher || !currentUser || dictionaryBackupBusy) return;
+    if(teacherWordDirty() || teacherWordSaving || photoLoading) {
+      $("dictionary-backup-status").textContent="Guarda o descarta los cambios del editor antes de exportar.";
+      return;
+    }
+    const course=selectedCourse,userId=currentUser.id,button=$("dictionary-backup-export"),status=$("dictionary-backup-status");
+    dictionaryBackupBusy=true;
+    button.disabled=true;
+    $("dictionary-backup-input").disabled=true;
+    status.textContent="Leyendo y comprobando todas las fichas…";
+    try {
+      const firstPlan=readDrawPlan(course);
+      const first=await readDictionaryBackup(course,userId);
+      const firstMeta=await readBackupMetadata(course,userId);
+      const second=await readDictionaryBackup(course,userId);
+      const secondMeta=await readBackupMetadata(course,userId);
+      const secondPlan=readDrawPlan(course);
+      if(JSON.stringify(first)!==JSON.stringify(second)||JSON.stringify(firstMeta)!==JSON.stringify(secondMeta)||JSON.stringify(firstPlan)!==JSON.stringify(secondPlan))
+        throw new Error("El diccionario ha cambiado. Vuelve a exportar.");
+      if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
+      const createdAt=new Date().toISOString();
+      const backup={format:"palabra-del-dia-dictionary",version:secondMeta?2:1,created_at:createdAt,course_id:course,
+        course_name:selectedCourseName(),count:second.length,rows:second};
+      if(secondMeta)backup.metadata=validateBackupMetadata(secondMeta,second);
+      backup.planning=secondPlan;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}));
+      const link=document.createElement("a");
+      link.href=url;
+      link.download="palabra-del-dia-"+(location.pathname.includes("/4eso/")?"4eso":"bachillerato")+"-"+createdAt.slice(0,10)+".json";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      status.textContent="Archivo preparado: "+second.length+" fichas. Comprueba que se ha descargado y consérvalo en un lugar privado.";
+    } catch(error) {
+      if(isTeacher && currentUser?.id===userId && selectedCourse===course)
+        status.textContent="No se pudo crear una copia completa. No se ha modificado ningún dato. Vuelve a intentarlo.";
+      console.warn("No se pudo exportar el diccionario:",error);
+    } finally {
+      dictionaryBackupBusy=false;
+      button.disabled=false;
+      $("dictionary-backup-input").disabled=false;
+    }
+  }
+
+  // Import is a dry run: a backup is never treated as authority to overwrite live records.
+  function validateDictionaryBackup(backup,course) {
+    if(!backup || backup.format!=="palabra-del-dia-dictionary" || ![1,2].includes(backup.version)
+      || backup.course_id!==course || !Array.isArray(backup.rows)
+      || !Number.isSafeInteger(backup.count) || backup.count!==backup.rows.length)
+      throw new Error("Formato, curso o número de fichas incorrectos.");
+    const seen=new Set(), fields=["origin","definition","story","photo_data"];
+    return backup.rows.map(row=>{
+      if(!row || typeof row.id!=="string" || !row.id || seen.has(row.id)
+        || row.course_id!==course || typeof row.explained!=="boolean"
+        || !(row.explained_at===null || (typeof row.explained_at==="string" && Number.isFinite(Date.parse(row.explained_at))))
+        || !row.words || typeof row.words.id!=="string" || !row.words.id
+        || typeof row.words.term!=="string" || !row.words.term.trim()
+        || (row.words.created_at!==undefined&&row.words.created_at!==null&&!(typeof row.words.created_at==="string"&&Number.isFinite(Date.parse(row.words.created_at))))
+        || fields.some(key=>!(row.words[key]===null || typeof row.words[key]==="string")))
+        throw new Error("La copia contiene fichas incompletas o duplicadas.");
+      seen.add(row.id);
+      // Do not sanitize or truncate legacy data; compare it exactly as exported.
+      return {id:row.id,course_id:row.course_id,explained:row.explained,explained_at:row.explained_at,
+        words:{id:row.words.id,term:row.words.term,origin:row.words.origin,definition:row.words.definition,
+          story:row.words.story,photo_data:row.words.photo_data,...(row.words.created_at?{created_at:row.words.created_at}:{})}};
+    });
+  }
+  function compareDictionaryBackup(saved,live) {
+    const byId=new Map(live.map(row=>[row.id,row]));
+    const savedIds=new Set(saved.map(row=>row.id));
+    const key=term=>term.normalize("NFC").trim().toLocaleLowerCase("es");
+    const liveTerms=new Set(live.map(row=>key(row.words.term)));
+    const liveWordIds=new Set(live.map(row=>row.words.id));
+    const titleCounts=new Map(),wordCounts=new Map();
+    for(const row of saved){
+      const title=key(row.words.term),wid=row.words.id;
+      titleCounts.set(title,(titleCounts.get(title)||0)+1);
+      wordCounts.set(wid,(wordCounts.get(wid)||0)+1);
+    }
+    const result={equal:0,missing:[],changed:[],conflicts:[],newer:[]};
+    for(const row of saved){
+      const current=byId.get(row.id);
+      if(!current){
+        const target=liveTerms.has(key(row.words.term)) || liveWordIds.has(row.words.id) ||
+          titleCounts.get(key(row.words.term))>1 || wordCounts.get(row.words.id)>1?"conflicts":"missing";
+        result[target].push({term:row.words.term,id:row.id});
+        continue;
+      }
+      const changed=[];
+      if(row.words.id!==current.words.id) changed.push("identificador de palabra");
+      for(const [field,label] of [["term","título"],["origin","origen"],["definition","significado"],["story","más información"],["photo_data","fotografía"]])
+        if(row.words[field]!==current.words[field]) changed.push(label);
+      if(row.words.created_at&&row.words.created_at!==current.words.created_at) changed.push("fecha de creación");
+      if(row.explained!==current.explained) changed.push("publicación");
+      if(row.explained_at!==current.explained_at) changed.push("fecha");
+      if(changed.length) result.changed.push({term:row.words.term,id:row.id,fields:changed});
+      else result.equal++;
+    }
+    for(const row of live) if(!savedIds.has(row.id)) result.newer.push({term:row.words.term,id:row.id});
+    return result;
+  }
+  function renderDictionaryComparison(result) {
+    const target=$("dictionary-backup-comparison");
+    target.replaceChildren();
+    const summary=document.createElement("p");
+    summary.textContent=result.equal+" idénticas · "+result.missing.length+" ausentes · "+result.changed.length+" modificadas · "+
+      result.conflicts.length+" conflictos de identidad · "+result.newer.length+" solo en la web.";
+    target.append(summary);
+    for(const [label,rows] of [["Ausentes en la web",result.missing],["Modificadas",result.changed],["Conflictos de identidad",result.conflicts],["Solo en la web (se conservan)",result.newer]]){
+      if(!rows.length) continue;
+      const details=document.createElement("details"),heading=document.createElement("summary"),list=document.createElement("ul");
+      heading.textContent=label+" ("+rows.length+")";
+      for(const row of rows){
+        const item=document.createElement("li");
+        item.textContent=row.term+(row.fields?" — "+row.fields.join(", "):"");
+        list.append(item);
+      }
+      details.append(heading,list);
+      target.append(details);
+    }
+  }
+  // Only restore explicitly selected absent records; a fresh server check precedes every commit.
+  let recoveryPreview=null;
+  function clearRecoveryPreview(){
+    recoveryPreview=null;
+    $("dictionary-recovery-panel").classList.add("hidden");
+    $("dictionary-recovery-items").replaceChildren();
+    $("dictionary-recovery-status").textContent="";
+    $("dictionary-recovery-apply").disabled=true;
+  }
+  function showRecoveryPreview(saved,result,course,userId){
+    clearRecoveryPreview();
+    if(!result.missing.length)return;
+    const ids=new Set(result.missing.map(r=>r.id));
+    const rows=saved.filter(r=>ids.has(r.id));
+    recoveryPreview={rows,course,userId};
+    $("dictionary-recovery-panel").classList.remove("hidden");
+    const list=$("dictionary-recovery-items");
+    for(const row of rows){
+      const label=document.createElement("label"),checkbox=document.createElement("input"),name=document.createElement("span");
+      checkbox.type="checkbox";checkbox.value=row.id;checkbox.className="recovery-select";
+      name.textContent=row.words.term+(row.explained?" · explicada":" · pendiente");
+      label.className="teacher-word-actions";label.append(checkbox,name);list.append(label);
+      checkbox.addEventListener("change",()=>{
+        const checked=list.querySelectorAll("input:checked").length;
+        $("dictionary-recovery-apply").disabled=checked===0||checked>10;
+        $("dictionary-recovery-status").textContent=checked>10?"Selecciona como máximo diez fichas.":checked+" seleccionadas.";
+      });
+    }
+  }
+  async function restoreMissingDictionaryRows(){
+    const preview=recoveryPreview;
+    if(!preview||dictionaryBackupBusy||!isTeacher||currentUser?.id!==preview.userId||selectedCourse!==preview.course)return;
+    if(teacherWordDirty()||teacherWordSaving||photoLoading){$("dictionary-recovery-status").textContent="Guarda o descarta primero la ficha en edición.";return;}
+    const selected=new Set([...$("dictionary-recovery-items").querySelectorAll("input:checked")].map(el=>el.value));
+    const rows=preview.rows.filter(r=>selected.has(r.id));
+    if(!rows.length||rows.length>10)return;
+    if(new TextEncoder().encode(JSON.stringify(rows)).length>1900000){$("dictionary-recovery-status").textContent="El lote es demasiado grande; selecciona menos fichas.";return;}
+    const button=$("dictionary-recovery-apply"),status=$("dictionary-recovery-status");
+    dictionaryBackupBusy=true;button.disabled=true;$("dictionary-backup-input").disabled=true;$("dictionary-backup-export").disabled=true;
+    let committing=false;
+    try{
+      status.textContent="Comprobando en el servidor…";
+      const args={p_course_id:preview.course,p_rows:rows,p_commit:false};
+      const check=await client.rpc("restore_teacher_dictionary_missing",args);
+      if(check.error)throw check.error;
+      if(check.data?.committed!==false||check.data.count!==rows.length)throw new Error("Respuesta de comprobación inesperada.");
+      if(!isTeacher||currentUser?.id!==preview.userId||selectedCourse!==preview.course)return;
+      const names=rows.map(r=>r.words.term).join("\n");
+      if(!window.confirm("Recuperar "+rows.length+" fichas ausentes con sus identificadores originales?\n"+names+
+        "\n\n"+check.data.published+" volverán a estar visibles al alumnado. No se modificarán fichas existentes ni votos."+
+        (check.data.missing_created_at?"\n"+check.data.missing_created_at+" no conservan fecha original de creación en la copia.":""))){
+        status.textContent="Restauración cancelada. No se ha modificado ningún dato.";
+        return;
+      }
+      committing=true;
+      const result=await client.rpc("restore_teacher_dictionary_missing",{...args,p_commit:true});
+      if(result.error)throw result.error;
+      if(result.data?.committed!==true||result.data.count!==rows.length)throw new Error("Respuesta de restauración inesperada.");
+      if(!isTeacher||currentUser?.id!==preview.userId||selectedCourse!==preview.course)return;
+      clearRecoveryPreview();
+      $("dictionary-backup-comparison").replaceChildren();
+      $("dictionary-compare-status").textContent="Se han restaurado "+rows.length+" fichas. Vuelve a seleccionar la copia para verificar el resultado.";
+      await loadEntries();await loadAdminEntries();await loadRankings(preview.course);
+    }catch(error){
+      if(isTeacher&&currentUser?.id===preview.userId&&selectedCourse===preview.course){
+        clearRecoveryPreview();
+        $("dictionary-compare-status").textContent=committing?"No se pudo confirmar el resultado. Vuelve a comparar la copia antes de reintentar.":"No se ha podido validar la recuperación: "+String(error?.message||"función no disponible")+". No se ha modificado ningún dato.";
+      }
+    }finally{
+      dictionaryBackupBusy=false;$("dictionary-backup-input").disabled=false;$("dictionary-backup-export").disabled=false;
+      if(recoveryPreview===preview)button.disabled=false;
+    }
+  }
+
+  async function inspectDictionaryBackup(event) {
+    const input=event.currentTarget,file=input.files?.[0];
+    input.value="";
+    if(!file || !isTeacher || !currentUser || dictionaryBackupBusy) return;
+    const userId=currentUser.id,course=selectedCourse,status=$("dictionary-compare-status");
+    $("dictionary-backup-comparison").replaceChildren();
+    clearRecoveryPreview();
+    dictionaryBackupBusy=true;
+    input.disabled=true;
+    $("dictionary-backup-export").disabled=true;
+    status.textContent="Comprobando copia y diccionario actual…";
+    try{
+      if(file.size>256*1024*1024) throw new Error("El archivo supera el límite de 256 MB.");
+      const raw=JSON.parse(await file.text());
+      const saved=validateDictionaryBackup(raw,course);
+      const savedMeta=raw.version===2?validateBackupMetadata(raw.metadata,saved):null;
+      const savedPlan=raw.planning===undefined?null:validateDrawPlan(raw.planning);
+      const live=await readDictionaryBackup(course,userId);
+      const liveMeta=savedMeta?await readBackupMetadata(course,userId):null;
+      const verified=await readDictionaryBackup(course,userId);
+      const verifiedMeta=savedMeta?await readBackupMetadata(course,userId):null;
+      if(JSON.stringify(live)!==JSON.stringify(verified)||JSON.stringify(liveMeta)!==JSON.stringify(verifiedMeta)) throw new Error("El diccionario ha cambiado. Repite la comprobación.");
+      if(!isTeacher || currentUser?.id!==userId || selectedCourse!==course) return;
+      const comparison=compareDictionaryBackup(saved,verified);
+      renderDictionaryComparison(comparison);
+      if(savedMeta){
+        const note=document.createElement("p");
+        if(!verifiedMeta)note.textContent="Metadatos de la copia: no disponibles en la base actual.";
+        else{
+          const diff=compareBackupMetadata(savedMeta,validateBackupMetadata(verifiedMeta,verified));
+          note.textContent="Temáticas: "+diff.topics.missing+" ausentes, "+diff.topics.added+" solo en la web. Vínculos: "+diff.relations.missing+" ausentes, "+diff.relations.added+" solo en la web.";
+        }
+        $("dictionary-backup-comparison").append(note);
+      }
+      if(savedPlan){
+        const local=readDrawPlan(course),note=document.createElement("p");
+        note.textContent="Programación local: "+(JSON.stringify(savedPlan)===JSON.stringify(local)?"idéntica a la copia.":"hay diferencias con la copia; no se han aplicado.");
+        $("dictionary-backup-comparison").append(note);
+      }
+      showRecoveryPreview(saved,comparison,course,userId);
+      status.textContent="Comparación terminada. No se ha modificado ningún dato.";
+    }catch(error){
+      if(isTeacher && currentUser?.id===userId && selectedCourse===course)
+        status.textContent="No se pudo comparar la copia. "+(error instanceof SyntaxError?"JSON inválido.":String(error.message||""));
+    }finally{
+      dictionaryBackupBusy=false;
+      input.disabled=false;
+      $("dictionary-backup-export").disabled=false;
+    }
+  }
+
   async function loadAdminEntries() {
     if(!isTeacher) return;
     void loadPendingWords();
@@ -1969,6 +2744,7 @@
     adminWordRows=new Map(rows.map(row=>[row.id,row]));
     adminListStatus="ready";
     renderAdminEntries();
+    renderMetadataEditor();
     if($("lective-calendar").open) void refreshLective();
   }
 
@@ -2256,6 +3032,8 @@
   }
 
   function updateStudentUI() {
+    updateFavoriteControls(true);
+    if(reviewOwner!==null && reviewOwner!==reviewKey()) stopReview();
     restoreStudentAccent();
     const linked=!!student;
     $("tab-personal").classList.toggle("hidden",!linked);
@@ -2281,13 +3059,17 @@
   }
 
   async function logout() {
+    if(isTeacher && (dictionaryBackupBusy||metadataBusy||revealInProgress)){
+      showNotice("Hay una operación del diccionario en curso. Comprueba su resultado antes de cerrar sesión.");return;
+    }
     if(isTeacher && !canLeaveTeacherWordEditor()) return;
     const buttons=[$("logout"),$("teacher-logout")];
     buttons.forEach(button=>button.disabled=true);
     try {
       const {error}=await client.auth.signOut();
       if(error) throw error;
-      student=null; currentUser=null; isTeacher=false; myVotes.clear();
+      student=null; currentUser=null; isTeacher=false; myVotes.clear();dictionaryLoadGeneration++;
+      dictionaryReadState="loading";dictionaryLoadedOwner=null;
       projectionHistoryGeneration++;
       projectionHistory=[]; projectionHistoryIndex=0; projectionHistoryTotal=null;
       projectionHistoryHasMore=false; projectionHistoryNeedsRefresh=false; projectionHistoryLoading=false;
@@ -2310,24 +3092,93 @@
     return row ? Number(row.average_rating) : null;
   }
 
-  function startReview() {
-    if(!entries.length) { showNotice("Todavía no hay palabras disponibles para repasar."); return; }
-    const unseen=entries.filter(e=>!myVotes.has(e.id));
-    const seen=entries.filter(e=>myVotes.has(e.id));
-    const shuffle=list=>list.map(value=>({value,sort:Math.random()})).sort((a,b)=>a.sort-b.sort).map(item=>item.value);
-    reviewDeck=[...shuffle(unseen),...shuffle(seen)];
+  // Study history is local, isolated by account and course; never a vote.
+  const REVIEW_DAY=86400000;
+  let reviewOwner=null,reviewMode="due",reviewMemory=new Map(),reviewStorageOk=true,reviewTotals=[0,0,0];
+  function reviewKey() {
+    return "palabra-review-v1:"+encodeURIComponent(student?.id?"student:"+student.id:isTeacher&&currentUser?.id?"teacher:"+currentUser.id:"visitor")+":"+selectedCourse;
+  }
+  function parseReviewMemory(raw) {
+    const result=new Map();
+    try {
+      const parsed=JSON.parse(raw||"[]");
+      if(!Array.isArray(parsed)) return result;
+      for(const row of parsed){
+        if(!Array.isArray(row) || row.length!==2 || typeof row[0]!=="string") continue;
+        const r=row[1];
+        if(r && Number.isFinite(r.due) && Number.isFinite(r.updated) && Number.isInteger(r.level) && r.level>=0 && r.level<=5 && [0,1,2].includes(r.rating)) result.set(row[0],r);
+      }
+    }catch(_){}
+    return result;
+  }
+  function nextReviewRecord(previous,rating,now) {
+    const level=rating===2?Math.min(5,(previous?.level||0)+1):0;
+    const days=rating===0?0:rating===1?1:[0,2,4,7,14,30][level];
+    return {level,rating,updated:now,due:now+(rating===0?10*60000:days*REVIEW_DAY)};
+  }
+  function chooseReviewDeck(words,memory,mode,now) {
+    const candidates=words.filter(e=>mode==="all" || !memory.has(e.id) || memory.get(e.id).due<=now);
+    return candidates.map(e=>({e,r:memory.get(e.id),tie:Math.random()})).sort((a,b)=>{
+      const priority=x=>x.r?(x.r.due<=now?0:2):1;
+      return priority(a)-priority(b) || (a.r?.due||0)-(b.r?.due||0) || a.tie-b.tie;
+    }).map(x=>x.e);
+  }
+  function readReviewMemoryStrict(raw) {
+    if(raw===null)return new Map();
+    const rows=JSON.parse(raw);
+    if(!Array.isArray(rows))throw new Error("Progreso de repaso no válido.");
+    const parsed=parseReviewMemory(raw);
+    if(parsed.size!==rows.length)throw new Error("Progreso de repaso incompleto o duplicado.");
+    return parsed;
+  }
+  function loadReviewMemory() {
+    try { const memory=readReviewMemoryStrict(localStorage.getItem(reviewOwner));reviewStorageOk=true;return memory; }
+    catch(_) { reviewStorageOk=false; return new Map(); }
+  }
+  function rateReview(rating) {
+    if(dictionaryReadState!=="ready"||reviewOwner!==reviewKey() || !reviewRevealed || ![0,1,2].includes(rating) || !reviewDeck[reviewIndex]) return;
+    const e=reviewDeck[reviewIndex];
+    if(!entries.some(word=>word.id===e.id)){stopReview();return;}
+    const now=Date.now();
+    try{
+      const latest=readReviewMemoryStrict(localStorage.getItem(reviewOwner));
+      for(const [id,r] of latest) if(!reviewMemory.has(id)||r.updated>=reviewMemory.get(id).updated) reviewMemory.set(id,r);
+    }catch(_){reviewStorageOk=false;}
+    reviewMemory.set(e.id,nextReviewRecord(reviewMemory.get(e.id),rating,now));
+    if(reviewStorageOk){
+      try{localStorage.setItem(reviewOwner,JSON.stringify([...reviewMemory]));}
+      catch(_){reviewStorageOk=false;}
+    }
+    reviewTotals[rating]++;
+    reviewIndex++;reviewRevealed=false;renderReviewCard();
+  }
+  function reviewStorageNote() {
+    return '<p class="small">'+(reviewStorageOk?'Progreso guardado en este dispositivo. No afecta a tus votos.':'No se puede guardar el progreso de forma segura; solo se conserva durante este repaso. No se sobrescribirán datos anteriores.')+'</p>';
+  }
+  function startReview(mode="due") {
+    if(dictionaryReadState!=="ready"||!entries.length) { showNotice("Todavía no hay palabras disponibles para repasar."); return; }
+    reviewMode=mode==="all"?"all":"due";
+    reviewOwner=reviewKey();
+    reviewMemory=loadReviewMemory();
+    reviewDeck=chooseReviewDeck(entries,reviewMemory,reviewMode,Date.now());
+    reviewTotals=[0,0,0];
     reviewIndex=0; reviewRevealed=false;
     $("cards").classList.add("hidden");
     $("review-panel").classList.remove("hidden");
     $("start-review").textContent="Volver al diccionario";
     renderReviewCard();
+    $("review-panel").scrollIntoView({block:"start"});
   }
 
   function renderReviewCard() {
     const panel=$("review-panel");
+    if(reviewOwner!==reviewKey()){stopReview();return;}
     if(reviewIndex>=reviewDeck.length) {
-      panel.innerHTML='<p class="review-progress">Repaso terminado</p><h3 class="review-word">¡Buen trabajo!</h3><p>Has recorrido todas las palabras de este curso.</p><div class="review-actions"><button class="primary" id="review-again" type="button">Repetir repaso</button><button class="review-secondary" id="review-exit" type="button">Volver al diccionario</button></div>';
-      $("review-again").addEventListener("click",startReview);
+      panel.innerHTML='<p class="review-progress">'+(reviewDeck.length?'Repaso terminado':'Al día')+'</p><h3 class="review-word">'+(reviewDeck.length?'Repaso completado':'No hay palabras pendientes de repaso')+'</h3>'+
+        (reviewDeck.length?'<p>No la sabía: '+reviewTotals[0]+' · Parcialmente: '+reviewTotals[1]+' · La sabía: '+reviewTotals[2]+'</p>':'<p>Puedes repasar todas las palabras si lo deseas.</p>')+
+        reviewStorageNote()+'<div class="review-actions"><button class="primary" id="review-again" type="button">Repasar todas</button><button class="review-secondary" id="review-due" type="button">Repasar pendientes</button><button class="review-secondary" id="review-exit" type="button">Volver al diccionario</button></div>';
+      $("review-again").addEventListener("click",()=>startReview("all"));
+      $("review-due").addEventListener("click",()=>startReview("due"));
       $("review-exit").addEventListener("click",stopReview);
       return;
     }
@@ -2338,19 +3189,24 @@
         (e.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(e.definition)+'</p>':'')+
         (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'')+wordPhotoMarkup(e);
     }
-    panel.innerHTML='<p class="review-progress">Palabra '+(reviewIndex+1)+' de '+reviewDeck.length+'</p>'+
+    panel.innerHTML='<p class="review-progress">'+(reviewMode==="due"?'Repaso pendiente':'Todas las palabras')+' · '+(reviewIndex+1)+' de '+reviewDeck.length+'</p>'+
       '<h3 class="review-word">'+formatTerm(e.term)+'</h3>'+
-      (reviewRevealed?'<div class="review-answer">'+(answer||'<p class="small">No hay más información disponible para esta palabra.</p>')+'</div>':'<p class="small">Piensa en su origen y significado antes de descubrir la respuesta.</p>')+
-      '<div class="review-actions">'+(reviewRevealed?'<button class="primary" id="review-next" type="button">'+(reviewIndex===reviewDeck.length-1?'Terminar':'Siguiente palabra')+' →</button>':'<button class="primary" id="review-reveal" type="button">Mostrar respuesta</button>')+
-      '<button class="review-secondary" id="review-exit" type="button">Salir del repaso</button></div>';
-    const reveal=$("review-reveal"), next=$("review-next");
+      (reviewRevealed?'<div class="review-answer">'+(answer||'<p class="small">No hay más información disponible para esta palabra.</p>')+'</div><p class="small">¿Cuánto recordabas antes de ver la respuesta?</p>':'<p class="small">Piensa en su origen y significado antes de descubrir la respuesta.</p>')+
+      '<div class="review-actions">'+(reviewRevealed?'<button class="review-secondary" data-review-rating="0" type="button">No la sabía</button><button class="review-secondary" data-review-rating="1" type="button">Parcialmente</button><button class="primary" data-review-rating="2" type="button">La sabía</button>':'<button class="primary" id="review-reveal" type="button">Mostrar respuesta</button>')+
+      '<button class="review-secondary" id="review-skip" type="button">Saltar</button><button class="review-secondary" id="review-exit" type="button">Salir del repaso</button></div>'+
+      (reviewIndex===0&&!reviewRevealed?'<div class="review-actions"><button class="review-secondary" id="review-switch-mode" type="button">'+(reviewMode==="due"?'Repasar todas':'Repasar pendientes')+'</button></div>':'')+reviewStorageNote();
+    const reveal=$("review-reveal"),switchMode=$("review-switch-mode");
     if(reveal) reveal.addEventListener("click",()=>{reviewRevealed=true;renderReviewCard();});
-    if(next) next.addEventListener("click",()=>{reviewIndex++;reviewRevealed=false;renderReviewCard();});
+    if(switchMode) switchMode.addEventListener("click",()=>startReview(reviewMode==="due"?"all":"due"));
+    for(const button of panel.querySelectorAll("[data-review-rating]")) button.addEventListener("click",()=>rateReview(Number(button.dataset.reviewRating)));
+    $("review-skip").addEventListener("click",()=>{reviewIndex++;reviewRevealed=false;renderReviewCard();});
     $("review-exit").addEventListener("click",stopReview);
   }
 
   function stopReview() {
+    reviewDeck=[];reviewIndex=0;reviewRevealed=false;reviewOwner=null;reviewMemory=new Map();reviewTotals=[0,0,0];
     $("review-panel").classList.add("hidden");
+    $("review-panel").replaceChildren();
     $("cards").classList.remove("hidden");
     $("start-review").textContent="Repasar palabras";
   }
@@ -2376,16 +3232,103 @@
       btn.addEventListener("click",()=>openEntry(btn.dataset.unvotedEntry)));
   }
 
+  // Study bookmarks are separate from popularity votes, scoped to the current identity and course.
+  function favoritesKey(){return reviewKey().replace("palabra-review-v1:","palabra-favorites-v1:");}
+  function parseFavorites(raw){
+    const value=JSON.parse(raw||"[]");
+    if(!Array.isArray(value)||value.some(id=>typeof id!=="string"||!id))throw new Error("Favoritos no válidos.");
+    return new Set(value);
+  }
+  function readFavorites(){
+    try{return parseFavorites(localStorage.getItem(favoritesKey()));}
+    catch(_){return null;}
+  }
+  function updateFavoriteControls(reset=false){
+    if(reset)$("favorites-only").checked=false;
+    const favorites=readFavorites();
+    $("favorites-only").disabled=favorites===null;
+    if(favorites===null)$("favorites-only").checked=false;
+    const count=favorites?entries.filter(e=>favorites.has(e.id)).length:0;
+    $("favorites-count").textContent=favorites===null?"No disponibles en este dispositivo":"("+count+")";
+  }
+  function toggleFavorite(id){
+    if(!entries.some(e=>e.id===id))return;
+    try{
+      const key=favoritesKey(),favorites=parseFavorites(localStorage.getItem(key));
+      if(favorites.has(id))favorites.delete(id);else favorites.add(id);
+      localStorage.setItem(key,JSON.stringify([...favorites]));
+      updateFavoriteControls();renderEntries();
+      const button=$("entry-favorite");
+      if(button&&$("entry-dialog").dataset.wordId===id){
+        const selected=favorites.has(id);
+        button.textContent=selected?"♥ Quitar de favoritos":"♡ Guardar en favoritos";
+        button.setAttribute("aria-pressed",String(selected));
+      }
+    }catch(_){showNotice("No se pudieron guardar los favoritos. Los datos del diccionario no han cambiado.");}
+  }
+  function publicationDay(value){
+    if(typeof value!=="string"||!value||!Number.isFinite(Date.parse(value)))return "";
+    const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Madrid",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(value));
+    const part=key=>parts.find(p=>p.type===key).value;
+    return part("year")+"-"+part("month")+"-"+part("day");
+  }
+  function historyBounds(mode,today,start,end){
+    if(mode==="custom")return {start,end,valid:(!start||validLectiveDate(start))&&(!end||validLectiveDate(end))&&(!start||!end||start<=end)};
+    if(mode==="week"||mode==="month"){
+      const days=mode==="week"?6:29;
+      return {start:new Date(Date.parse(today+"T00:00:00Z")-days*86400000).toISOString().slice(0,10),end:today,valid:true};
+    }
+    return {start:"",end:"",valid:true};
+  }
+  function historyMatches(entry,mode,bounds){
+    if(mode==="all")return true;
+    const day=publicationDay(entry.explained_at);
+    if(mode==="undated")return !day;
+    return bounds.valid&&!!day&&(!bounds.start||day>=bounds.start)&&(!bounds.end||day<=bounds.end);
+  }
+  function chronologicalOrder(a,b,ascending=false){
+    const x=Date.parse(a.explained_at??""),y=Date.parse(b.explained_at??"");
+    const hasX=Number.isFinite(x),hasY=Number.isFinite(y);
+    if(hasX!==hasY)return hasX?-1:1;
+    return (hasX?(ascending?x-y:y-x):0)||a.term.localeCompare(b.term,"es")||a.id.localeCompare(b.id);
+  }
+  function publicationLabel(entry){
+    const day=publicationDay(entry.explained_at);
+    return day?day.split("-").reverse().join("/"):"Sin fecha registrada";
+  }
+  function updateHistoryControls(){
+    const mode=$("history-filter").value;
+    $("history-custom").classList.toggle("hidden",mode!=="custom");
+    const bounds=historyBounds(mode,lectiveToday(),$("history-start").value,$("history-end").value);
+    $("history-status").textContent=bounds.valid?"":"La fecha inicial debe ser anterior o igual a la final.";
+    if(mode!=="all"&&$("word-sort").value!=="oldest")$("word-sort").value="recent";
+    renderEntries();
+  }
+
   function renderEntries() {
+    if(dictionaryReadState==="loading"||dictionaryReadState==="error"){
+      $("cards").innerHTML='<div class="empty">'+(dictionaryReadState==="loading"?"Cargando las fichas…":"No se han podido cargar las fichas. Actualiza la página o comprueba tu conexión.")+'</div>';
+      $("unvoted-list").replaceChildren();$("unvoted-count").textContent="";
+      updateFavoriteControls();
+      return;
+    }
     renderUnvotedWords();
+    updateFavoriteControls();
+    const favorites=readFavorites()||new Set();
+    const historyMode=$("history-filter").value;
+    const bounds=historyBounds(historyMode,lectiveToday(),$("history-start").value,$("history-end").value);
     const query=$("search").value.trim().toLocaleLowerCase("es");
     const ratingByWord=new Map(rankings.map(r=>[r.course_word_id,r]));
     const getVotes=e=>Number(ratingByWord.get(e.id)?.vote_count||0);
     const getRating=e=>Number(ratingByWord.get(e.id)?.average_rating||0);
     const alphabetical=(a,b)=>a.term.localeCompare(b.term,"es");
-    const visible=entries.filter(e=>[e.term,e.origin,e.definition,e.story]
+    const topic=$("topic-filter").value;
+    const visible=entries.filter(e=>(!$("favorites-only").checked||favorites.has(e.id))&&historyMatches(e,historyMode,bounds)&&(!topic||metadataTopics.some(row=>row.course_word_id===e.id&&row.topic===topic))&&[e.term,e.origin,e.definition,e.story]
       .some(v=>plainWordText(v).toLocaleLowerCase("es").includes(query)));
-    switch($("word-sort").value) {
+    const sort=$("word-sort").value;
+    switch(sort) {
+      case "recent":visible.sort((a,b)=>chronologicalOrder(a,b));break;
+      case "oldest":visible.sort((a,b)=>chronologicalOrder(a,b,true));break;
       case "rating":
         visible.sort((a,b)=>getRating(b)-getRating(a)||getVotes(b)-getVotes(a)||alphabetical(a,b));
         break;
@@ -2404,6 +3347,8 @@
       return '<button type="button" class="entry-preview" data-open-entry="'+escapeHtml(e.id)+'">'+
         '<span class="entry-preview-head"><span class="preview-term">'+formatTerm(e.term)+'</span>'+
         '<span class="preview-rating'+(votes?'':' preview-rating-empty')+'">'+escapeHtml(score)+'</span></span>'+
+        ((historyMode!=="all"||sort==="recent"||sort==="oldest")?'<span class="small">'+escapeHtml(publicationLabel(e))+'</span>':'')+
+        (favorites.has(e.id)?'<span class="small" aria-label="Favorita">♥ Favorita</span>':'')+
         (shortText?'<span class="preview-text">'+formatText(shortText)+'</span>':'')+
         '<span class="preview-footer"><span class="preview-votes">'+votes+' '+(votes===1?'voto':'votos')+'</span>'+
         '<span class="preview-more">Abrir ficha →</span></span></button>';
@@ -2419,10 +3364,13 @@
   }
 
   function openEntry(entryId) {
+    if(dictionaryReadState!=="ready")return;
     const e=entries.find(item=>item.id===entryId);
     if(e) $("entry-dialog").dataset.wordId=entryId;
     if(!e) return;
     const ownCourse=student && (student.student_group==="bachillerato_2" || student.course_id===selectedCourse);
+    const favoriteSet=readFavorites(),favorite=favoriteSet?.has(e.id);
+    const favoriteMarkup='<div class="teacher-word-actions"><button type="button" class="secondary" id="entry-favorite" aria-pressed="'+Boolean(favorite)+'"'+(favoriteSet===null?' disabled':'')+'>'+(favorite?'♥ Quitar de favoritos':'♡ Guardar en favoritos')+'</button><span class="small">Explicada: '+escapeHtml(publicationLabel(e))+'</span></div>';
     const average=ratingFor(e);
     const score=average===null?"Aún sin votos":("Media: "+average.toFixed(2).replace(".",",")+"/5");
     const teacherStats=isTeacher
@@ -2438,12 +3386,14 @@
       (e.origin?'<div class="entry-label">Origen</div><p class="entry-text">'+formatText(e.origin)+'</p>':'')+
       (e.definition?'<div class="entry-label">Significado</div><p class="entry-text">'+formatText(e.definition)+'</p>':'')+
       (e.story?'<div class="entry-label">Más información</div><p class="entry-text">'+formatText(e.story)+'</p>':'')+
-      wordPhotoMarkup(e)+
+      wordPhotoMarkup(e)+entryMetadataMarkup(e)+favoriteMarkup+
       '<div class="vote-area"><span class="small">'+escapeHtml(score)+'</span>'+
       (ownCourse?'<div class="stars" aria-label="Valorar de una a cinco estrellas">'+[1,2,3,4,5].map(n=>'<button type="button" class="'+(myVotes.get(e.id)>=n?'chosen':'')+'" data-entry="'+escapeHtml(e.id)+'" data-rating="'+n+'" title="'+n+' estrellas" aria-label="'+n+' estrellas">★</button>').join("")+'</div>':
       '<span class="small">'+(student?"Solo puedes votar en tu curso.":"Entra con tu código para votar.")+'</span>')+
       '</div>'+teacherStats+'</article>';
     $("close-entry-dialog").addEventListener("click",()=>$("entry-dialog").close());
+    $("entry-favorite").addEventListener("click",()=>toggleFavorite(e.id));
+    $("entry-dialog-content").querySelectorAll("[data-related-entry]").forEach(btn=>btn.addEventListener("click",()=>openEntry(btn.dataset.relatedEntry)));
     $("entry-dialog-content").querySelectorAll(".stars button").forEach(btn=>btn.addEventListener("click",()=>vote(btn.dataset.entry,Number(btn.dataset.rating),btn)));
     if(!$("entry-dialog").open) $("entry-dialog").showModal();
     if(isTeacher) void loadEntryTeacherStats(e.id);

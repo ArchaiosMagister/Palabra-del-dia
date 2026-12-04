@@ -150,7 +150,12 @@ for (const {name,file} of sites) {
     const calls=[];
     const nodes={
       "presentation-dialog":{open:true,scrollTop:0},
-      "projection-word":{innerHTML:""},
+      "projection-word":{innerHTML:"",querySelector(){return null;}},
+      "projection-progressive-toggle":{setAttribute(){}},
+      "projection-steps":{classList:{toggle(){}}},
+      "projection-step-prev":{},
+      "projection-step-next":{},
+      "projection-step-count":{},
       "projection-status":{textContent:""},
       "projection-heading":{textContent:""},
       "projection-history-prev":{disabled:true},
@@ -192,7 +197,12 @@ for (const {name,file} of sites) {
     const rows=Array.from({length:31},(_,i)=>({id:"explained-"+i,explained:true,words:{term:"Palabra "+i}}));
     const ranges=[],nodes={
       "presentation-dialog":{open:true,scrollTop:0},
-      "projection-word":{innerHTML:""},
+      "projection-word":{innerHTML:"",querySelector(){return null;}},
+      "projection-progressive-toggle":{setAttribute(){}},
+      "projection-steps":{classList:{toggle(){}}},
+      "projection-step-prev":{},
+      "projection-step-next":{},
+      "projection-step-count":{},
       "projection-status":{textContent:""},
       "projection-heading":{textContent:""},
       "projection-history-prev":{disabled:true},
@@ -263,7 +273,7 @@ for (const {name,file} of sites) {
       "fetchPendingCandidates","randomPendingIndex","pendingCardMarkup",
       "updateWordPublication","projectionExplanationMarkup","document","window",
       "requestAnimationFrame","syncPublicationChange","loadPendingWords","updateProjectionControls","fitProjectionCard",
-      "updateProjectionHistoryControls","projectionHistoryNeedsRefresh","projectionHistoryIndex"
+      "updateProjectionHistoryControls","projectionHistoryNeedsRefresh","projectionHistoryIndex","setProjectionSlide","selectDrawCandidates"
     ];
     const factory=new Function(...dependencies,code+"return revealRandomPendingWord;");
     const build=(teacher=true,candidates=[{id:"A",term:"A"},{id:"B",term:"B"}])=>
@@ -277,7 +287,7 @@ for (const {name,file} of sites) {
         async options=>{calls.push(["sync",options])},
         async()=>{calls.push("reload-pending")},
         ()=>{calls.push("update-controls")},()=>{calls.push("fit")},
-        ()=>{},false,0);
+        ()=>{},false,0,()=>{},async candidates=>candidates);
     await build()();
     assert.deepEqual(calls.slice(0,4),["fetch",["choose",2],["front","B"],["publish","B",true]]);
     assert.ok(calls.some(x=>Array.isArray(x)&&x[0]==="flip"));

@@ -32,6 +32,7 @@ const mockSdk=String.raw`
       range(start,end){state.rangeStart=start;state.rangeEnd=end;return this},
       update(value){state.update=value;return this},
       insert(value){state.insert=value;return this},
+      delete(){state.delete=true;return this},
       upsert(value){state.upsert=value;return this},
       maybeSingle(){return window.__mockQuery({...state,single:true})},
       single(){return window.__mockQuery({...state,single:true})},
@@ -42,7 +43,7 @@ const mockSdk=String.raw`
   const authUser={id:role==="teacher"?"mock-teacher":role==="student"?"mock-student":null};
   window.supabase={createClient:()=>({
     from,
-    rpc:async(name,args)=>["manage_teacher_word","manage_teacher_word_photo"].includes(name)
+    rpc:async(name,args)=>name==="restore_teacher_dictionary_missing"?window.__mockQuery({table:"rpc/restore_teacher_dictionary_missing",args,role,course:site}):["manage_teacher_word","manage_teacher_word_photo"].includes(name)
       ?window.__mockQuery({table:"rpc/manage_teacher_word",args,role,course:site})
       :({data:1,error:null}),
     auth:{
@@ -61,7 +62,7 @@ const mockSdk=String.raw`
 `;
 
 function mockDb(){
-  const state={byCourse:new Map(),calendar:null};
+  const state={byCourse:new Map(),calendar:null,topics:[],relations:[]};
   for(const site of sites){
     state.byCourse.set(site.course,[
       {id:site.name+"-prior",course_id:site.course,explained:true,explained_at:"2026-11-01T10:00:00.000Z",words:{id:"w0",term:"Antigua",origin:"Latin",definition:"Definición antigua",story:""}},
@@ -78,6 +79,13 @@ function mockDb(){
   const votes=new Map();
   let generatedWords=0;
   const fetchRows=async q=>{
+    if(q.table==="rpc/restore_teacher_dictionary_missing"){
+      if(q.role!=="teacher"||q.args.p_course_id!==q.course)return {error:{message:"No autorizado"}};
+      const rows=q.args.p_rows,live=db.state.byCourse.get(q.course);
+      if(rows.some(r=>live.some(x=>x.id===r.id||x.words.id===r.words.id||x.words.term===r.words.term)))return {error:{message:"Conflicto"}};
+      if(q.args.p_commit)live.push(...structuredClone(rows));
+      return {data:{committed:q.args.p_commit,count:rows.length,published:rows.filter(r=>r.explained).length,missing_created_at:0},error:null};
+    }
     if(q.table==="rpc/manage_teacher_word"){
       if(q.role!=="teacher"||q.args?.p_course_id!==q.course)
         return {data:null,error:{message:"Solo el profesor puede gestionar palabras"}};
@@ -109,6 +117,33 @@ function mockDb(){
       return {data:state.calendar,error:null};
     }
     let rows=[];
+    if(["course_word_topics","course_word_relations"].includes(q.table)){
+      const topics=q.table==="course_word_topics",key=topics?"topics":"relations",list=state[key];
+      const ids=state.byCourse.get(q.course);
+      const belongs=id=>ids.some(r=>r.id===id);
+      const published=id=>ids.some(r=>r.id===id&&r.explained);
+      if(q.insert){
+        const r=q.insert;
+        assert.equal(q.role,"teacher");
+        assert.equal(r.course_id,q.course);
+        assert.ok(topics?belongs(r.course_word_id):belongs(r.left_id)&&belongs(r.right_id)&&r.left_id<r.right_id);
+        list.push({...r});
+        return {data:r,error:null};
+      }
+      if(q.delete){
+        assert.equal(q.role,"teacher");
+        const match=list.filter(r=>q.filters.every(f=>r[f.key]===f.value));
+        state[key]=list.filter(r=>!match.includes(r));
+        return {data:match[0]||null,error:null};
+      }
+      rows=list.filter(r=>r.course_id===q.course&&(q.role==="teacher"||(topics?published(r.course_word_id):published(r.left_id)&&published(r.right_id))));
+      if(q.select)rows=rows.map(r=>Object.fromEntries(q.select.split(",").map(k=>[k,r[k]]).concat([["course_id",r.course_id]])));
+      // Course filtering precedes projection of the response fields.
+      const count=rows.length;
+      rows.sort((a,b)=>{for(const {key} of q.orders||[]){if(a[key]<b[key])return -1;if(a[key]>b[key])return 1;}return 0;});
+      if(Number.isInteger(q.rangeStart))rows=rows.slice(q.rangeStart,q.rangeEnd+1);
+      return {data:rows.map(r=>Object.fromEntries(q.select.split(",").map(k=>[k,r[k]]))),count:q.wantCount?count:null,error:null};
+    }
     if(q.table==="courses") rows=[{id:q.course,name:"2026-2027",is_active:true}];
     else if(q.table==="teacher_admins") rows=q.role==="teacher"?[{auth_user_id:"mock-teacher"}]:[];
     else if(q.table==="students") rows=q.role==="student"?[{id:"mock-student-record",auth_user_id:"mock-student",course_id:q.course,student_group:"course",display_name:"Alumno de prueba",created_at:"2026-01-01"}]:[];
@@ -206,7 +241,157 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       });
       for(const row of db.state.byCourse.get(site.course))
         if(!row.explained || row.id.endsWith("-latest")) row.words.photo_data=seedPhoto;
-      await teacher.locator("#teacher-projection-open").click();
+      // Backup must preserve all raw fichas, even pending ones.
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
+       const beforeBackup=JSON.stringify(db.state.byCourse.get(site.course));
+       const downloadPromise=teacher.waitForEvent("download");
+       await teacher.locator("#dictionary-backup-export").click();
+       const download=await downloadPromise;
+       const backup=JSON.parse(fs.readFileSync(await download.path(),"utf8"));
+       assert.equal(backup.format,"palabra-del-dia-dictionary");
+       assert.equal(backup.version,2);
+       assert.deepEqual(backup.metadata,{topics:[],relations:[]});
+       assert.equal(backup.course_id,site.course);
+       assert.equal(backup.count,4);
+       assert.equal(backup.rows.filter(row=>row.explained).length,2);
+       for(const row of backup.rows) {
+         const original=db.state.byCourse.get(site.course).find(x=>x.id===row.id);
+         assert.deepEqual(row.words,{...original.words,photo_data:original.words.photo_data??null});
+         assert.equal(row.explained_at,original.explained_at);
+       }
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       assert.equal(await student.locator("#dictionary-backup-export:visible").count(),0);
+       await teacher.locator("#dictionary-backup-inspect > summary").click();
+       const fileInput=teacher.locator("#dictionary-backup-input");
+       const upload=object=>fileInput.setInputFiles({name:"backup.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(object))});
+       await upload(backup);
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"Comparación terminada"}).waitFor();
+       assert.match(await teacher.locator("#dictionary-backup-comparison").innerText(),/4 idénticas · 0 ausentes · 0 modificadas/);
+       const altered=structuredClone(backup);
+       altered.rows[0].words.story="<img src=x onerror=alert(1)>";
+       altered.rows[0].words.term="<img src=x onerror=alert(1)>";
+       await upload(altered);
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"Comparación terminada"}).waitFor();
+       assert.match(await teacher.locator("#dictionary-backup-comparison").innerText(),/3 idénticas · 0 ausentes · 1 modificadas/);
+       assert.equal(await teacher.locator("#dictionary-backup-comparison img").count(),0);
+       await upload({...backup,course_id:"other-course"});
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"No se pudo comparar"}).waitFor();
+       assert.equal(await teacher.locator("#dictionary-backup-comparison").innerText(),"");
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       assert.equal(await student.locator("#dictionary-backup-input:visible").count(),0);
+       // Recovery from a synthetic missing pending record, with explicit confirmation.
+       const absent={id:"synthetic-recovery-"+site.name,course_id:site.course,explained:false,explained_at:null,
+         words:{id:"synthetic-word-"+site.name,term:"Ficha de recuperación",origin:null,definition:"Recuperada",story:null,photo_data:null}};
+       const recoveryCopy={...backup,count:backup.count+1,rows:[...backup.rows,absent]};
+       await upload(recoveryCopy);
+       await teacher.locator("#dictionary-recovery-panel").waitFor({state:"visible"});
+       await teacher.locator("#dictionary-recovery-items input").check();
+       teacher.once("dialog",dialog=>dialog.dismiss());
+       await teacher.locator("#dictionary-recovery-apply").click();
+       await teacher.locator("#dictionary-recovery-status").filter({hasText:"cancelada"}).waitFor();
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       teacher.once("dialog",dialog=>dialog.accept());
+       await teacher.locator("#dictionary-recovery-apply").click();
+       await teacher.locator("#dictionary-compare-status").filter({hasText:"Se han restaurado 1 fichas"}).waitFor();
+       assert.deepEqual(db.state.byCourse.get(site.course).find(r=>r.id===absent.id),absent);
+       // Remove only the synthetic test fixture from the mock; never from the application.
+       db.state.byCourse.set(site.course,db.state.byCourse.get(site.course).filter(r=>r.id!==absent.id));
+       await teacher.evaluate(()=>window.__emitWordUpdate());
+       await teacher.waitForFunction(()=>!document.querySelector("#admin-list").textContent.includes("Ficha de recuperación"));
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeBackup);
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
+       // Study results must not mutate popularity votes or the other user's progress.
+       // Teacher-managed metadata remains separate from dictionary and vote rows.
+       const metaOriginal=JSON.stringify(db.state.byCourse.get(site.course));
+       const sourceId=site.name+"-prior",otherId=site.name+"-latest",pendingId=site.name+"-pending1";
+       await teacher.locator("#word-metadata-manager > summary").click();
+       await teacher.locator("#metadata-source option").filter({hasText:"Antigua"}).waitFor({state:"attached"});
+       await teacher.locator("#metadata-source").selectOption(sourceId);
+       await teacher.locator("#metadata-topic").selectOption("Historia");
+       await teacher.locator("#metadata-add-topic").click();
+       await teacher.locator("#metadata-status").filter({hasText:"Metadatos guardados"}).waitFor();
+       await teacher.locator("#metadata-target").selectOption(otherId);
+       await teacher.locator("#metadata-add-relation").click();
+       await teacher.locator("#metadata-current").getByText("Vínculo:",{exact:false}).waitFor();
+       await teacher.locator("#metadata-target").selectOption(pendingId);
+       await teacher.locator("#metadata-add-relation").click();
+       await teacher.waitForFunction(()=>document.querySelector("#metadata-current")?.textContent.includes("Pendiente uno"));
+       await student.evaluate(()=>window.__emitWordUpdate());
+       await student.locator("#topic-filter-label").waitFor({state:"visible"});
+       await student.locator("#topic-filter").selectOption("Historia");
+       assert.equal(await student.locator("#cards .entry-preview").count(),1);
+       await student.locator("#cards .entry-preview").click();
+       assert.equal(await student.locator("[data-related-entry]").count(),1);
+       await student.locator("[data-related-entry]").click();
+       assert.equal(await student.locator("[data-related-entry]").count(),1);
+       await student.locator("#close-entry-dialog").click();
+       await student.locator("#topic-filter").selectOption("");
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),metaOriginal);
+       await teacher.locator("#word-metadata-manager > summary").click();
+       // Publication history uses dates stored by the original app, not review or vote dates.
+       await student.locator("#dictionary-history-options > summary").click();
+       await student.locator("#history-filter").selectOption("custom");
+       await student.locator("#history-start").fill("2026-11-02");
+       await student.locator("#history-end").fill("2026-11-30");
+       assert.equal(await student.locator("#cards .entry-preview").count(),1);
+       assert.equal(await student.locator("#cards [data-open-entry='"+otherId+"']").count(),1);
+       await student.locator("#history-filter").selectOption("all");
+       await student.locator("#word-sort").selectOption("oldest");
+       assert.equal(await student.locator("#cards .entry-preview").first().getAttribute("data-open-entry"),sourceId);
+       const favoriteVotes=JSON.stringify([...db.votes]);
+       await student.locator("#cards [data-open-entry='"+sourceId+"']").click();
+       await student.locator("#entry-favorite").click();
+       assert.equal(await student.locator("#entry-favorite").getAttribute("aria-pressed"),"true");
+       await student.locator("#close-entry-dialog").click();
+       await student.locator("#favorites-only").check();
+       assert.equal(await student.locator("#cards .entry-preview").count(),1);
+       assert.equal(await student.locator("#cards [data-open-entry='"+sourceId+"']").count(),1);
+       await student.locator("#cards .entry-preview").click();
+       await student.locator("#entry-favorite").click();
+       await student.locator("#close-entry-dialog").click();
+       assert.equal(await student.locator("#cards .entry-preview").count(),0);
+       await student.locator("#favorites-only").uncheck();
+       await student.locator("#dictionary-history-options > summary").click();
+       assert.equal(JSON.stringify([...db.votes]),favoriteVotes);
+       const studyVotes=JSON.stringify([...db.votes]);
+       const studyRows=JSON.stringify(db.state.byCourse.get(site.course));
+       await student.locator("#start-review").click();
+       await student.locator("#review-reveal").click();
+       await student.locator('[data-review-rating="2"]').click();
+       await student.locator("#review-reveal").click();
+       await student.locator('[data-review-rating="0"]').click();
+       assert.match(await student.locator("#review-panel").innerText(),/Repaso completado/);
+       const key="palabra-review-v1:"+encodeURIComponent("student:mock-student-record")+":"+site.course;
+       const progress=await student.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+       assert.equal(progress.length,2);
+       assert.deepEqual(progress.map(([,r])=>r.rating).sort(),[0,2]);
+       await student.locator("#review-due").click();
+       assert.match(await student.locator("#review-panel").innerText(),/No hay palabras pendientes/);
+       await student.locator("#review-again").click();
+       await student.locator("#review-exit").click();
+       assert.equal(JSON.stringify([...db.votes]),studyVotes);
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),studyRows);
+       assert.equal(await teacher.evaluate(key=>localStorage.getItem(key),key),null);
+       // The local reservation never writes dictionary records or changes a vote.
+       const beforePlan=JSON.stringify(db.state.byCourse.get(site.course));
+       await teacher.locator("#draw-plan-manager > summary").click();
+       await teacher.locator("#draw-plan-word option").filter({hasText:"Pendiente uno"}).waitFor({state:"attached"});
+       await teacher.locator("#draw-plan-word").selectOption(pendingId);
+       await teacher.locator("#draw-plan-date").fill("2099-12-31");
+       await teacher.locator("#draw-plan-save").click();
+       assert.match(await teacher.locator("#draw-plan-list").innerText(),/Pendiente uno.*2099-12-31/);
+       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforePlan);
+       await teacher.locator("#draw-plan-manager > summary").click();
+       assert.equal(await student.locator("#draw-plan-manager:visible").count(),0);
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
+       const plannedDownload=teacher.waitForEvent("download");
+       await teacher.locator("#dictionary-backup-export").click();
+       const plannedBackup=JSON.parse(fs.readFileSync(await (await plannedDownload).path(),"utf8"));
+       assert.deepEqual(plannedBackup.planning,{version:1,rows:[{id:pendingId,mode:"normal",date:"2099-12-31"}]});
+       assert.equal(plannedBackup.metadata.topics.length,1);
+       assert.equal(plannedBackup.metadata.relations.length,2);
+       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
+       await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
       try {
@@ -221,6 +406,32 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         }));
         throw new Error("Projection failed to render latest: "+JSON.stringify({debug,errors}));
       }
+      // Progressive reveal leaves course records untouched.
+      const beforeProgressive=JSON.stringify(db.state.byCourse.get(site.course));
+      const toggle=teacher.locator("#projection-progressive-toggle");
+      const nextStep=teacher.locator("#projection-step-next");
+      const prevStep=teacher.locator("#projection-step-prev");
+      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-pressed"),"true");
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),0);
+      assert.equal(await teacher.locator("#projection-word .projection-photo:visible").count(),0);
+      assert.equal(await prevStep.isDisabled(),true);
+      await nextStep.click();
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),1);
+      await prevStep.click();
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),0);
+      for(let step=0;step<3 && !await nextStep.isDisabled();step++) await nextStep.click();
+      assert.equal(await nextStep.isDisabled(),true);
+      assert.ok(await teacher.locator("#projection-word .entry-text:visible").count()>=2);
+      assert.equal(await teacher.locator("#projection-word .projection-photo:visible").count(),1);
+      assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeProgressive);
+      await teacher.locator("#projection-history-prev").click();
+      assert.equal(await teacher.locator("#projection-word .entry-text:visible").count(),0);
+      await teacher.locator("#projection-history-next").click();
+      await toggle.click();
+      assert.equal(await toggle.getAttribute("aria-pressed"),"false");
+      assert.ok(await teacher.locator("#projection-word .entry-text:visible").count()>=2);
+      assert.equal(await student.locator("#projection-progressive-toggle:visible").count(),0);
       const photoDisclosure=teacher.locator("#projection-word .projection-photo");
       const projectedPhoto=photoDisclosure.locator(".word-photo");
       await photoDisclosure.waitFor();
@@ -316,6 +527,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await teacher.locator("#projection-random").isDisabled(),true,"The reveal button is disabled immediately after activation");
       await teacher.locator("#projection-word .pending-card.is-revealed").waitFor({timeout:15000});
       const revealed=await teacher.locator("#projection-word .pending-card").getAttribute("data-pending-id");
+      assert.equal(revealed,site.name+"-pending2","A future reservation is not drawn");
+      assert.equal(db.state.byCourse.get(site.course).find(x=>x.id===pendingId).explained,false);
       const revealedCard=teacher.locator("#projection-word .pending-face-back");
       assert.equal(await teacher.locator("#projection-word .pending-face-front .word-photo").count(),0,"Never expose the photo on the hidden front");
       await revealedCard.locator(".word-photo").waitFor({state:"attached"});
@@ -355,6 +568,10 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal((await teacher.locator("#projection-history-count").textContent()).trim(),"3 / 3");
       await student.evaluate(()=>window.__emitWordUpdate());
       await student.waitForFunction(()=>document.querySelectorAll("#cards .entry-preview").length===3,{timeout:10000});
+      await teacher.waitForFunction(()=>document.querySelector("#projection-draw-info").textContent.includes("0 candidatas"),{timeout:10000});
+      assert.equal(await teacher.locator("#projection-random").isDisabled(),true,"Reserved word remains pending");
+      await teacher.locator(".projection-draw-options > summary").click();
+      await teacher.locator("#projection-draw-mode").selectOption("unrestricted");
       await teacher.waitForFunction(()=>!document.querySelector("#projection-random").disabled,{timeout:10000});
       assert.equal((await teacher.locator("#projection-count").textContent()).trim(),"1 palabra pendiente.");
       // Newly revealed word is available to the student in a separate browser context.
@@ -369,7 +586,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       // Reverse publication as a teacher, verify votes persist and the card disappears.
       await teacher.locator("#presentation-close").click();
       await teacher.locator("#tab-dictionary").click();
-      await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator("summary").click();
+      await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
       const management=teacher.locator('#admin-list button[data-course-word="'+revealed+'"]');
       await management.waitFor();
       await management.click();
