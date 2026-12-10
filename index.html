@@ -509,6 +509,7 @@
 
 
 </style>
+<link rel="stylesheet" href="./glass-b8da04a1455062b0/palabra.css">
 </head>
 <body>
 <header>
@@ -543,7 +544,8 @@
       <button id="tab-personal" class="hidden" type="button">Clasificación personal</button>
     </nav>
       <details class="student-accent-settings" id="student-accent-settings">
-        <summary>🎨 Personalizar color <span class="student-accent-current" id="student-accent-current">Original</span></summary>
+        <summary>🎨 Personalizar aspecto <span class="student-accent-current" id="student-accent-current">Original</span></summary>
+        <label class="palabra-glass-preference" for="palabra-glass-style">Estilo de la interfaz<select id="palabra-glass-style"><option value="classic">Clásico</option><option value="glass">Cristal</option><option value="auto">Automático</option></select></label>
         <p class="small">Cambia los colores de acento de esta web. La elección se guarda en este dispositivo para cada usuario o como visitante. Puedes recuperar el color original cuando quieras.</p>
         <div id="student-accent-options" class="student-accent-options" role="group" aria-label="Colores de acento disponibles"></div>
       </details>
@@ -3722,5 +3724,6 @@
   init().catch(error=>{console.error(error);showNotice(error.message||"No se ha podido iniciar la aplicación.");});
 })();
 </script>
+<script type="module" src="./glass-b8da04a1455062b0/adapter.js"></script>
 </body>
 </html>

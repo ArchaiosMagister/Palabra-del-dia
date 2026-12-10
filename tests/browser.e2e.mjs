@@ -214,12 +214,22 @@ function mockDb(){
 }
 const db=mockDb();
 
+// Static public shell only; the existing mock SDK remains the sole data source.
+const opticalDir=fs.readFileSync(path.join(root,"index.html"),"utf8").match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1];
+const opticalManifest=JSON.parse(fs.readFileSync(path.join(root,opticalDir,"manifest.json"),"utf8"));
+const publicAssets=new Set(["index.html","sw.js","manifest.webmanifest","pwa-icon.svg",...opticalManifest.files.map(f=>opticalDir+"/"+f.path),opticalDir+"/manifest.json"]);
+const denyOptics=new Set(),deniedOptics=[];
+const types={".html":"text/html;charset=utf-8",".js":"application/javascript;charset=utf-8",".css":"text/css;charset=utf-8",".json":"application/json",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".txt":"text/plain;charset=utf-8"};
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,"http://localhost");
-  const site=sites.find(x=>x.route===url.pathname);
-  if(!site){res.writeHead(404);res.end();return;}
-  const file=path.join(root,site.route==="/4eso/"?"4eso/index.html":"index.html");
-  res.writeHead(200,{"content-type":"text/html;charset=utf-8","cache-control":"no-store"});
+  const site=url.pathname.startsWith("/4eso/")?sites[1]:sites[0];
+  const relative=url.pathname.slice(site.route.length)||"index.html";
+  if(!publicAssets.has(relative)){res.writeHead(404);res.end();return;}
+  if(denyOptics.has(site.route)&&relative.startsWith(opticalDir+"/")&&/\/(?:engine|dom-snapshot)\.js$/.test(relative)){
+    deniedOptics.push(url.pathname);res.writeHead(503);res.end("Optics unavailable from origin");return;
+  }
+  const file=path.join(root,site.route==="/4eso/"?"4eso":"",relative);
+  res.writeHead(200,{"content-type":types[path.extname(file)]||"application/octet-stream","cache-control":"no-store"});
   res.end(fs.readFileSync(file));
 });
 
@@ -228,7 +238,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
   let browser;
   try {
     const engine=process.env.BROWSER_ENGINE==="webkit"?webkit:chromium;
-    const options=engine===webkit?{headless:true}:{headless:true,executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",args:["--no-sandbox","--disable-dev-shm-usage"]};
+    const options=engine===webkit?{headless:true}:{headless:true,executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",args:["--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader"]};
     browser=await engine.launch(options);
     for(const site of sites){
       const teacherContext=await browser.newContext({viewport:{width:1024,height:768}});
@@ -254,6 +264,46 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#tab-pending:visible").count(),0,"Student must not see unpublished section");
       assert.equal(await student.locator("#teacher-projection-open:visible").count(),0,"Student must not see projection");
       assert.equal(await student.locator("#cards .entry-preview").count(),2,"Only two explained fixtures visible");
+      const beforeStyle=JSON.stringify(db.state.byCourse.get(site.course)),beforeStyleVotes=JSON.stringify([...db.votes]);
+      // Loopback is secure for workers; production still registers only HTTPS.
+      // First activate the optical renderer from the installed public shell.
+      for(const page of [teacher,student]){
+        await page.waitForFunction(()=>document.documentElement.dataset.palabraStyle==="classic");
+        assert.equal(await page.locator("[data-schola-optics-canvas]").count(),0);
+        assert.equal(await page.evaluate(()=>performance.getEntriesByType("resource").some(e=>e.name.endsWith("/engine.js"))),false);
+        await page.evaluate(async()=>{await navigator.serviceWorker.register("./sw.js",{scope:"./"});await navigator.serviceWorker.ready;});
+        await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+      }
+      const deniedBefore=deniedOptics.length;denyOptics.add(site.route);
+      for(const page of [teacher,student]){
+        await page.locator("#student-accent-settings > summary").click();
+        const picker=page.locator("#palabra-glass-style");assert.equal(await picker.inputValue(),"classic");
+        await picker.selectOption("glass");
+        await page.waitForFunction(()=>["webgl","fallback"].includes(document.documentElement.dataset.palabraOptics),{},{timeout:20000});
+        const optical=await page.locator("html").getAttribute("data-palabra-optics")==="webgl";
+        if(engine===chromium)assert.equal(optical,true);
+        if(optical){
+          await page.waitForFunction(()=>document.querySelector("header nav").dataset.scholaOpticsReady==="tabs");
+          assert.ok(await page.locator("header nav > canvas").evaluate(canvas=>canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12)));
+        }
+        await page.locator("#student-accent-settings > summary").click();
+        assert.equal(await page.locator("main [data-schola-optics-canvas],dialog [data-schola-optics-canvas]").count(),0);
+      }
+      assert.equal(deniedOptics.length,deniedBefore,"Optical modules must come from the correct installed shell");
+      denyOptics.delete(site.route);
+      assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeStyle);
+      assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
+      assert.equal(await student.locator("#tab-pending:visible").count(),0);
+      assert.equal(await student.locator("#teacher-projection-open:visible").count(),0);
+      await student.setViewportSize({width:320,height:760});
+      await student.locator("#tab-ranking").click();
+      assert.equal(await student.locator("#tab-ranking").getAttribute("aria-current"),"page");
+      await student.locator("#tab-dictionary").click();
+      assert.equal(await student.locator("#cards .entry-preview").count(),2);
+      assert.ok(await student.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      await student.setViewportSize({width:390,height:844});
+      // Existing teacher/student suite now exercises the same actions with
+      // Cristal enabled. Projection and any modal suspend the two surfaces.
       // Seed real, browser-encoded JPEGs for both published and pending words.
       const seedPhoto=await teacher.evaluate(()=>{
         const c=document.createElement("canvas");c.width=80;c.height=60;
@@ -414,6 +464,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
        await teacher.locator("#teacher-projection-open").click();
       await teacher.locator("#presentation-dialog[open] #projection-word").waitFor();
+      await teacher.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="glass"&&document.documentElement.dataset.palabraStyle==="classic"&&document.querySelectorAll("[data-schola-optics-canvas]").length===0);
       const expectedLatest=site.name==="Bachillerato"?"Damocles":"Última explicada";
       try {
         await teacher.waitForFunction(term=>document.querySelector("#projection-word")?.textContent.includes(term),expectedLatest,{timeout:10000});
@@ -606,6 +657,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(db.votes.get(revealed),5);
       // Reverse publication as a teacher, verify votes persist and the card disappears.
       await teacher.locator("#presentation-close").click();
+      await teacher.waitForFunction(()=>document.documentElement.dataset.palabraStyle==="glass");
       await teacher.locator("#tab-dictionary").click();
       await teacher.locator("#teacher-admin details.teacher-fold").filter({hasText:"Administración del diccionario"}).locator(":scope > summary").click();
       const management=teacher.locator('#admin-list button[data-course-word="'+revealed+'"]');
@@ -789,7 +841,22 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await teacher.locator("#lective-file").setInputFiles({name:"bad.json",mimeType:"application/json",buffer:Buffer.from('{"format":"wrong"}')});
       await teacher.locator("#lective-import-status").filter({hasText:"Calendario incompatible"}).waitFor();
       assert.equal(db.state.calendar.lat1_dates.length,3,"Invalid import must not overwrite the stored calendar");
+      // Restore native appearance, retaining the exact dictionary and vote state.
+      const beforeClassic=JSON.stringify(db.state.byCourse.get(site.course)),votesBeforeClassic=JSON.stringify([...db.votes]);
+      for(const page of [teacher,student]){
+        await page.evaluate(()=>{for(const dialog of document.querySelectorAll("dialog[open]"))dialog.close();document.querySelector("#student-accent-settings").open=true;});
+        const picker=page.locator("#palabra-glass-style");
+        await page.emulateMedia({reducedMotion:"reduce"});
+        await page.waitForFunction(()=>matchMedia("(prefers-reduced-motion: reduce)").matches&&document.querySelectorAll("[data-schola-optics-canvas]").length===0);
+        await picker.selectOption("auto");
+        await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
+        await picker.selectOption("classic");
+        assert.equal(await page.locator("[data-schola-glass-active]").count(),0);
+      }
+      assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
+      assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
       assert.ok(errors.length===0,errors.join("\n"));
+      console.log(site.name+": local optical shell, cached lazy load, native navigation, modal suspension, teacher/student regression and reversible appearance.");
       await teacherContext.close();
       await studentContext.close();
     }

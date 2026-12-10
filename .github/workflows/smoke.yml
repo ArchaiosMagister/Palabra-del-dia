@@ -16,7 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.23.5'
+      - name: Verificar el renderer óptico local de ambas PWA
+        run: node scripts/check-palabra-glass.mjs
       - name: Verificar que ambas webs derivan de la misma fuente
         run: node scripts/sync-course-shells.mjs --check
       - name: Verificar las dos webs y PWA

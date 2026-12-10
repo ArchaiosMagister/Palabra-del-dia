@@ -1,6 +1,7 @@
 // Cache only the public app shell. Never cache Supabase responses, QR credentials or authenticated API data.
-const CACHE = "palabra-shell-bach-v26";
-const SHELL = ["./", "./manifest.webmanifest", "./pwa-icon.svg"];
+const CACHE = "palabra-shell-bach-v27";
+const OPTICS = ["./glass-b8da04a1455062b0/LICENSE.txt","./glass-b8da04a1455062b0/adapter.js","./glass-b8da04a1455062b0/dom-snapshot.js","./glass-b8da04a1455062b0/engine.js","./glass-b8da04a1455062b0/palabra.css","./glass-b8da04a1455062b0/runtime.js","./glass-b8da04a1455062b0/styles.css","./glass-b8da04a1455062b0/surface.js","./glass-b8da04a1455062b0/upstream.json","./glass-b8da04a1455062b0/manifest.json"];
+const SHELL = ["./", "./manifest.webmanifest", "./pwa-icon.svg", ...OPTICS];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -13,6 +14,12 @@ self.addEventListener("fetch", event => {
   const scope = new URL(self.registration.scope);
   const index = new URL("index.html", scope);
   if (req.method !== "GET" || url.origin !== scope.origin) return;
+  // Only immutable public optical resources, matched by exact scoped URL.
+  // Never store a network response, credentials, API data or another course.
+  if (req.mode !== "navigate" && OPTICS.some(path => new URL(path, scope).href === url.href)) {
+    event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(url.href)) || fetch(req)));
+    return;
+  }
   if (req.mode === "navigate" && (url.pathname === scope.pathname || url.pathname === index.pathname)) {
     event.respondWith(fetch(req).catch(async () => {
       const cache = await caches.open(CACHE);

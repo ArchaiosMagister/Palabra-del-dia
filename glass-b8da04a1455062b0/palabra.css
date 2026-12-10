@@ -1,0 +1,29 @@
+@import './styles.css';
+/* Only the public header. The cards, projection, rankings, student forms,
+   authentication and QR keep their original native rendering. */
+.palabra-glass-preference{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:8px 0;}
+.palabra-glass-preference select{font:inherit;min-height:44px;max-width:100%;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:var(--paper2);color:var(--ink);}
+html[data-palabra-style=glass] header [data-schola-glass-active]{
+ --glass-face:var(--paper2);--glass-rim:var(--accent-stroke,var(--line));
+ --glass-selected:var(--paper2);--glass-selected-ink:var(--red);--glass-radius:999px;
+}
+html[data-palabra-style=glass] header nav[data-schola-glass-active]{
+ --glass-radius:18px;flex-wrap:wrap;padding:4px;gap:4px;margin-bottom:12px;
+}
+html[data-palabra-style=glass] header nav[data-schola-glass-active]>button{
+ min-height:44px;border-radius:999px;border-bottom-color:transparent;
+}
+html[data-palabra-style=glass] header nav[data-schola-glass-active]>button.active{
+ background:var(--accent-wash);color:var(--red);box-shadow:none;
+}
+html[data-palabra-style=glass] header nav[data-schola-optics-ready=tabs]>button.active{
+ background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+}
+html[data-palabra-style=glass] header nav[data-schola-tabs-moving]>button.active{color:inherit!important;}
+html[data-palabra-style=glass] #site-update[data-schola-glass-active]{
+ background:var(--glass-selected);color:var(--red);border-radius:999px;min-height:44px;
+}
+html[data-palabra-style=glass] #site-update[data-schola-optics-ready=surface]{
+ background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+}
+@media print{[data-schola-optics-canvas]{display:none!important}}
