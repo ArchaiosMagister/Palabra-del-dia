@@ -302,6 +302,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           await capture(page,'accent-navy');
           await page.locator('.accent-chip[data-accent="original"]').click();
           await page.waitForFunction(value=>document.documentElement.getAttribute('data-student-accent')===value,initialAccent);
+          await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]'));
+          assert.equal(await page.locator('#student-accent-options > [data-palabra-rim-clip]').count(),1,'Native palette rebuild must retain exactly one inert contour');
         }
         await page.locator("#student-accent-settings > summary").click();
         assert.equal(await page.locator("main [data-schola-optics-canvas],dialog [data-schola-optics-canvas]").count(),0);

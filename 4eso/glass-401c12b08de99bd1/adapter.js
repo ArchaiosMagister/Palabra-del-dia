@@ -174,6 +174,9 @@ export function mountPalabraGlass(picker){
     node.dataset.palabraRim='';node.append(clip);
    }
    keep.add(node);const item=rims.get(node);
+   // The native accent palette rebuilds its buttons using innerHTML. Reattach
+   // the same inert clip after a rebuild so the previous geometry survives.
+   if(item.clip.parentElement!==node)node.append(item.clip);
    if(resized||item.id!==id||item.key!==key||!item.box||box.some((v,i)=>Math.abs(v-item.box[i])>.5)){
     item.animation?.cancel();item.animation=null;
     for(let i=0;i<4;i++)node.style.setProperty(VARS[i],box[i].toFixed(2)+'px');
