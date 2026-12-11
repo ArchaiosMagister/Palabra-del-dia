@@ -282,6 +282,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await page.locator("#student-accent-settings > summary").click();
         const picker=page.locator("#palabra-glass-style");assert.equal(await picker.inputValue(),"classic");
         await picker.selectOption("glass");
+        await page.locator("header nav").scrollIntoViewIfNeeded();
         await page.waitForFunction(()=>["webgl","fallback"].includes(document.documentElement.dataset.palabraOptics),{},{timeout:20000});
         const optical=await page.locator("html").getAttribute("data-palabra-optics")==="webgl";
         if(engine===chromium)assert.equal(optical,true);
@@ -290,15 +291,17 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           assert.ok(await page.locator("header nav > canvas").evaluate(canvas=>canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12)));
         }
         await page.waitForFunction(()=>document.querySelector("header nav > [data-palabra-rim-clip]"));
+        assert.equal(await page.locator('header nav button.active').count(),1);
         assert.equal(await page.locator("header nav > [data-palabra-rim-clip]").evaluate(n=>n.inert&&n.getAttribute('aria-hidden')==='true'&&getComputedStyle(n).contain.includes('paint')&&getComputedStyle(n).pointerEvents==='none'),true);
         assert.equal(await page.locator("#theme-select").evaluate(n=>getComputedStyle(n).appearance),"none");
         if(page===student){
+          const initialAccent=await page.locator('html').getAttribute('data-student-accent');
           await page.locator('.accent-chip[data-accent="navy"]').click();
           await page.waitForFunction(()=>document.documentElement.dataset.studentAccent==='navy');
           await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]'));
           await capture(page,'accent-navy');
           await page.locator('.accent-chip[data-accent="original"]').click();
-          await page.waitForFunction(()=>!document.documentElement.dataset.studentAccent||document.documentElement.dataset.studentAccent==='original');
+          await page.waitForFunction(value=>document.documentElement.getAttribute('data-student-accent')===value,initialAccent);
         }
         await page.locator("#student-accent-settings > summary").click();
         assert.equal(await page.locator("main [data-schola-optics-canvas],dialog [data-schola-optics-canvas]").count(),0);

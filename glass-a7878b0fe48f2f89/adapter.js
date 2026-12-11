@@ -103,7 +103,9 @@ export function mountPalabraGlass(picker){
   return base;
  }
  function selected(node){
-  const buttons=node?.querySelectorAll('button[aria-current="page"],button[aria-pressed="true"]');
+  // The initial dictionary tab has only .active until the first switchTab.
+  // Match exactly the native selection contract of the pinned surface.
+  const buttons=node?.querySelectorAll('button:not([hidden]):not(.hidden):is([aria-pressed="true"],[aria-current="page"],.active)');
   return buttons?.length===1?buttons[0]:null;
  }
  function alpha(host,kind){
@@ -165,7 +167,7 @@ export function mountPalabraGlass(picker){
     item.animation?.cancel();item.animation=null;
     for(let i=0;i<4;i++)node.style.setProperty(VARS[i],box[i].toFixed(2)+'px');
     node.style.setProperty(VARS[4],getComputedStyle(button).borderTopLeftRadius);
-    if(!resized&&moving()&&engine&&item.box&&item.id!==id&&item.key===key){
+    if(!resized&&moving()&&engine&&item.box&&item.id!==id&&(item.key===key||node===accentOptions)){
      const x=item.box[0]-box[0],y=item.box[1]-box[1],sx=item.box[2]/box[2],sy=item.box[3]/box[3];
      if([x,y,sx,sy].every(Number.isFinite))try{item.animation=item.ring.animate([{transform:'translate('+x+'px,'+y+'px) scale('+sx+','+sy+')'},{transform:'none'}],{duration:440,easing:springCurve(engine.stepSpring,engine.SPRINGS.slide)});}catch{}
     }

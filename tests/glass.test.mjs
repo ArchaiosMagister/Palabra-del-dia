@@ -59,3 +59,9 @@ test('material procedural y muelles de repaso sin lectura del DOM privado',()=>{
  assert.match(css,/contain:paint;pointer-events:none/);
  assert.match(css,/opacity:var\(--pd-optical-alpha,0\)/);
 });
+
+test('la lente reconoce la pestaña inicial active igual que la superficie original',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],adapter=read(dir+'/adapter.js'),surface=read(dir+'/surface.js');
+ const marker='button:not([hidden]):not(.hidden):is([aria-pressed="true"],[aria-current="page"],.active)';
+ assert.ok(adapter.includes(marker));assert.ok(surface.includes(marker));
+});
