@@ -289,6 +289,16 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         if(optical){
           await page.waitForFunction(()=>document.querySelector("header nav").dataset.scholaOpticsReady==="tabs");
           assert.ok(await page.locator("header nav > canvas").evaluate(canvas=>canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12)));
+          const guards=await page.locator("header nav > canvas").evaluate(canvas=>{
+            const root=document.documentElement,theme=root.getAttribute('data-theme'),accent=root.getAttribute('data-student-accent');
+            const restore=(key,value)=>value===null?root.removeAttribute(key):root.setAttribute(key,value);
+            try{
+              root.dataset.theme=canvas.parentElement.dataset.palabraOpticalTheme==='dark'?'light':'dark';
+              const oldTheme=getComputedStyle(canvas).visibility==='hidden';restore('data-theme',theme);
+              root.dataset.studentAccent=canvas.parentElement.dataset.palabraOpticalAccent==='navy'?'purple':'navy';
+              return {oldTheme,oldAccent:getComputedStyle(canvas).visibility==='hidden'};
+            }finally{restore('data-theme',theme);restore('data-student-accent',accent);}
+          });assert.deepEqual(guards,{oldTheme:true,oldAccent:true});
         }
         await page.waitForFunction(()=>document.querySelector("header nav > [data-palabra-rim-clip]"));
         assert.equal(await page.locator('header nav button.active').count(),1);
@@ -298,12 +308,21 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           const initialAccent=await page.locator('html').getAttribute('data-student-accent');
           await page.locator('.accent-chip[data-accent="navy"]').click();
           await page.waitForFunction(()=>document.documentElement.dataset.studentAccent==='navy');
-          await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]'));
+          await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]')&&[...document.querySelectorAll('[data-palabra-optical-accent]')].every(n=>n.dataset.palabraOpticalAccent==='navy'));
           await capture(page,'accent-navy');
           await page.locator('.accent-chip[data-accent="original"]').click();
           await page.waitForFunction(value=>document.documentElement.getAttribute('data-student-accent')===value,initialAccent);
           await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]'));
           assert.equal(await page.locator('#student-accent-options > [data-palabra-rim-clip]').count(),1,'Native palette rebuild must retain exactly one inert contour');
+          // Visibility-only toast test, without fetching or reloading the site.
+          const status=page.locator('#site-update-status');
+          await page.evaluate(()=>{const n=document.querySelector('#site-update-status');n.textContent='Comprobación de prueba';n.hidden=false;});
+          await status.scrollIntoViewIfNeeded();
+          await page.waitForFunction(()=>document.querySelector('#site-update-status').dataset.palabraMotion==='notice');
+          assert.equal(await status.textContent(),'Comprobación de prueba');
+          assert.equal(await status.getAttribute('role'),'status');
+          await status.evaluate(n=>{n.hidden=true;n.textContent='';});
+          await page.waitForFunction(()=>!document.querySelector('#site-update-status').hasAttribute('data-palabra-motion'));
         }
         await page.locator("#student-accent-settings > summary").click();
         assert.equal(await page.locator("main [data-schola-optics-canvas],dialog [data-schola-optics-canvas]").count(),0);

@@ -79,3 +79,15 @@ test('CSSOM serializations of sRGB and color-mix retain the contrast safety gate
  assert.ok(contrastRatio(ink,wash.slice(0,3).map(v=>v*(1-opacity)))>=4.5);
  assert.equal(opticalAlpha(ink,rgb('color(srgb 0.97 0.94 0.94 / .5)')),0);
 });
+
+
+test('GlassToast original y paletas ópticas etiquetadas',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {TOAST_ARRIVE,arriveFrames}=new Function('moduleURL',pref+'\nreturn {TOAST_ARRIVE,arriveFrames};')(scopes[0]+dir+'/adapter.js');
+ assert.deepEqual(TOAST_ARRIVE,{omega:16,zeta:.6});
+ const frames=arriveFrames(state=>{state.x+=(1-state.x)*.3},TOAST_ARRIVE,{translate:true});
+ assert.equal(frames[0].opacity,.84);assert.deepEqual(frames.at(-1),{opacity:1,transform:'none'});
+ assert.match(s,/observer\.observe\(status,\{attributes:true,attributeFilter:\['hidden'\]\}\)/);
+ const css=read(dir+'/palabra.css');assert.match(css,/data-palabra-optical-theme/);assert.match(css,/data-palabra-optical-accent/);assert.match(css,/visibility:hidden!important/);
+});
