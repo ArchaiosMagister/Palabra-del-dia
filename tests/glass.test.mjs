@@ -112,3 +112,17 @@ test('native pointer ownership wakes only a changed optical button',()=>{
  event(owner,'pointercancel',3);assert.deepEqual(states.at(-1),[false,false]);assert.equal(wakes,6);
  controller.abort();event(host,'pointerdown');assert.equal(wakes,6);
 });
+
+test('short touch candidates retain identity and cancel on drag or boundary',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],src=read(dir+'/surface.js');
+ const {TOUCH_PULSE,createTouchTap}=new Function(src.slice(src.indexOf('export const TOUCH_PULSE'),src.indexOf('// Native press/hover')).replaceAll('export ','')+'\nreturn {TOUCH_PULSE,createTouchTap};')();
+ assert.equal(TOUCH_PULSE,.16);
+ const tap=createTouchTap(),rect={left:0,top:0,right:44,bottom:44};
+ tap.begin(1,20,20,rect);tap.move(2,100,100);assert.equal(tap.finish(2,20,20,rect),false);assert.equal(tap.finish(1,21,21,rect),true);
+ assert.equal(tap.finish(1,21,21,rect),false);
+ tap.begin(1,20,20,rect);tap.move(1,20,40);assert.equal(tap.finish(1,20,20,rect),false);
+ tap.begin(1,20,20,rect);tap.cancel(1);assert.equal(tap.finish(1,20,20,rect),false);
+ tap.begin(1,43,20,rect);assert.equal(tap.finish(1,45,20,rect),false);
+ tap.begin(1,20,20,rect);tap.cancel();assert.equal(tap.finish(1,20,20,rect),false);
+ tap.begin(1,NaN,20,rect);assert.equal(tap.finish(1,20,20,rect),false);
+});
