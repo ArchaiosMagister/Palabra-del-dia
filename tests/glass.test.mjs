@@ -65,3 +65,17 @@ test('la lente reconoce la pestaña inicial active igual que la superficie origi
  const marker='button:not([hidden]):not(.hidden):is([aria-pressed="true"],[aria-current="page"],.active)';
  assert.ok(adapter.includes(marker));assert.ok(surface.includes(marker));
 });
+
+test('CSSOM serializations of sRGB and color-mix retain the contrast safety gate',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {rgb,opticalAlpha,contrastRatio}=new Function('moduleURL',pref+'\nreturn {rgb,opticalAlpha,contrastRatio};')(scopes[0]+dir+'/adapter.js');
+ assert.deepEqual(rgb('color(srgb 0.8 0.4 1 / 50%)'),[204,102,255,.5]);
+ assert.deepEqual(rgb('rgb(100%, 0%, 50%)'),[255,0,127.5,1]);
+ assert.deepEqual(rgb('rgba(10, 20, 30, 0.4)'),[10,20,30,.4]);
+ for(const invalid of ['color(display-p3 1 1 1)','color(srgb 1.1 0 0)','color(srgb 0 0 0 / 2)','rgb(0 0)','rgb(0 0 0 garbage)'])assert.equal(rgb(invalid),null);
+ const ink=rgb('rgb(56,39,41)'),wash=rgb('color(srgb 0.97 0.94 0.94)');
+ const opacity=opticalAlpha(ink,wash);assert.ok(opacity>=.04);
+ assert.ok(contrastRatio(ink,wash.slice(0,3).map(v=>v*(1-opacity)))>=4.5);
+ assert.equal(opticalAlpha(ink,rgb('color(srgb 0.97 0.94 0.94 / .5)')),0);
+});
