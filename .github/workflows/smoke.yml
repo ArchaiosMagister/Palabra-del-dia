@@ -36,6 +36,13 @@ jobs:
         run: npm install --no-save --ignore-scripts playwright-core@1.57.0
       - name: Comprobar proyección, sorteo y votaciones en dos navegadores
         run: CHROME_BIN="$(command -v google-chrome)" node --test tests/browser.e2e.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: palabra-cristal-chromium
+          path: glass-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
 
   safari-engine:
     runs-on: ubuntu-24.04
@@ -51,6 +58,13 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps webkit
       - name: Comprobar ambas PWA con WebKit (motor de Safari)
         run: BROWSER_ENGINE=webkit node --test tests/browser.e2e.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: palabra-cristal-webkit
+          path: glass-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
 
   database-recovery:
     runs-on: ubuntu-latest

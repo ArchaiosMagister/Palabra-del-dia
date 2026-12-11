@@ -37,3 +37,45 @@ test('Preferences are independent across course shells and respect modal suspens
  for(const key of ['transparency','contrast','forced','suspended'])assert.equal(a.wantsGlass('glass',{[key]:true}),false);
  assert.equal(a.wantsGlass('glass',{supported:false}),false);
 });
+
+test('material procedural y muelles de repaso sin lectura del DOM privado',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {accentTexture,opticalAlpha,contrastRatio,reviewFrames,MAX_OPTICS,MAX_RIMS,MAX_MOTIONS}=new Function('moduleURL',pref+'\nreturn {accentTexture,opticalAlpha,contrastRatio,reviewFrames,MAX_OPTICS,MAX_RIMS,MAX_MOTIONS};')(scopes[0]+dir+'/adapter.js');
+ const denied=new Proxy({}, {get(){throw Error('Private DOM read');}});
+ const ops=[],ctx={createLinearGradient(...args){ops.push(args);return {addColorStop(...stop){ops.push(stop)}}},save(){},restore(){},fillRect(...args){ops.push(args)}};
+ const texture=accentTexture(()=> 'dark',()=> '#d6a0ff');texture.drawDom(ctx,denied,{origin:{width:120,height:44}});texture.drawAround(ctx,denied,{width:120,height:44},10);
+ assert.ok(ops.some(x=>x.join(',')==='0,0,120,44'));
+ assert.ok(ops.some(x=>x.join(',')==='-10,-10,140,64'));
+ assert.deepEqual([MAX_OPTICS,MAX_RIMS,MAX_MOTIONS],[2,2,5]);
+ for(const [ink,bg] of [[[56,39,41,1],[255,250,250,1]],[[245,232,235,1],[48,36,41,1]],[[23,60,120,1],[255,250,250,1]]]){
+  const a=opticalAlpha(ink,bg);assert.ok(a>0&&a<=.65);
+  for(const extreme of [0,255])assert.ok(contrastRatio(ink,bg.slice(0,3).map(v=>v*(1-a)+extreme*a))>=4.5);
+ }
+ const frames=reviewFrames((state,target)=>{state.x+=(target-state.x)*.3},{});
+ assert.match(frames[0].transform,/rotateY\(-8\.000deg\)/);assert.equal(frames.at(-1).transform,'none');
+ assert.match(s,/clip\.inert=true/);assert.doesNotMatch(s,/fetch\(|\.innerHTML\s*=|startViewTransition\(|preventDefault\(/);
+ const css=read(dir+'/palabra.css');assert.doesNotMatch(css,/background:transparent!important/);
+ assert.match(css,/contain:paint;pointer-events:none/);
+ assert.match(css,/opacity:var\(--pd-optical-alpha,0\)/);
+});
+
+test('la lente reconoce la pestaña inicial active igual que la superficie original',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],adapter=read(dir+'/adapter.js'),surface=read(dir+'/surface.js');
+ const marker='button:not([hidden]):not(.hidden):is([aria-pressed="true"],[aria-current="page"],.active)';
+ assert.ok(adapter.includes(marker));assert.ok(surface.includes(marker));
+});
+
+test('CSSOM serializations of sRGB and color-mix retain the contrast safety gate',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {rgb,opticalAlpha,contrastRatio}=new Function('moduleURL',pref+'\nreturn {rgb,opticalAlpha,contrastRatio};')(scopes[0]+dir+'/adapter.js');
+ assert.deepEqual(rgb('color(srgb 0.8 0.4 1 / 50%)'),[204,102,255,.5]);
+ assert.deepEqual(rgb('rgb(100%, 0%, 50%)'),[255,0,127.5,1]);
+ assert.deepEqual(rgb('rgba(10, 20, 30, 0.4)'),[10,20,30,.4]);
+ for(const invalid of ['color(display-p3 1 1 1)','color(srgb 1.1 0 0)','color(srgb 0 0 0 / 2)','rgb(0 0)','rgb(0 0 0 garbage)'])assert.equal(rgb(invalid),null);
+ const ink=rgb('rgb(56,39,41)'),wash=rgb('color(srgb 0.97 0.94 0.94)');
+ const opacity=opticalAlpha(ink,wash);assert.ok(opacity>=.04);
+ assert.ok(contrastRatio(ink,wash.slice(0,3).map(v=>v*(1-opacity)))>=4.5);
+ assert.equal(opticalAlpha(ink,rgb('color(srgb 0.97 0.94 0.94 / .5)')),0);
+});
