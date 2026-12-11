@@ -1,6 +1,6 @@
 // Cache only the public app shell. Never cache Supabase responses, QR credentials or authenticated API data.
-const CACHE = "palabra-shell-bach-v33";
-const OPTICS = ["./glass-4dd3fefa67fdd49d/LICENSE.txt","./glass-4dd3fefa67fdd49d/adapter.js","./glass-4dd3fefa67fdd49d/dom-snapshot.js","./glass-4dd3fefa67fdd49d/engine.js","./glass-4dd3fefa67fdd49d/palabra.css","./glass-4dd3fefa67fdd49d/runtime.js","./glass-4dd3fefa67fdd49d/styles.css","./glass-4dd3fefa67fdd49d/surface.js","./glass-4dd3fefa67fdd49d/upstream.json","./glass-4dd3fefa67fdd49d/manifest.json"];
+const CACHE = "palabra-shell-bach-v34";
+const OPTICS = ["./glass-7747e41d3900ad93/LICENSE.txt","./glass-7747e41d3900ad93/adapter.js","./glass-7747e41d3900ad93/dom-snapshot.js","./glass-7747e41d3900ad93/engine.js","./glass-7747e41d3900ad93/palabra.css","./glass-7747e41d3900ad93/runtime.js","./glass-7747e41d3900ad93/styles.css","./glass-7747e41d3900ad93/surface.js","./glass-7747e41d3900ad93/upstream.json","./glass-7747e41d3900ad93/manifest.json"];
 const SHELL = ["./", "./manifest.webmanifest", "./pwa-icon.svg", ...OPTICS];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
