@@ -91,3 +91,24 @@ test('GlassToast original y paletas ópticas etiquetadas',()=>{
  assert.match(s,/observer\.observe\(status,\{attributes:true,attributeFilter:\['hidden'\]\}\)/);
  const css=read(dir+'/palabra.css');assert.match(css,/data-palabra-optical-theme/);assert.match(css,/data-palabra-optical-accent/);assert.match(css,/visibility:hidden!important/);
 });
+
+test('native pointer ownership wakes only a changed optical button',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],src=read(dir+'/surface.js');
+ const bindNativePress=new Function(src.slice(src.indexOf('export function bindNativePress'),src.indexOf('export function mountGlassSurface')).replace('export function','function')+'\nreturn bindNativePress;')();
+ const host=new EventTarget(),owner=new EventTarget(),controller=new AbortController(),states=[];
+ let wakes=0,disabled=false;
+ bindNativePress(host,owner,{signal:controller.signal,disabled:()=>disabled,update:(h,p)=>states.push([h,p]),wake:()=>wakes++});
+ const event=(target,type,id=1,extra={})=>target.dispatchEvent(Object.assign(new Event(type),{pointerId:id,pointerType:'mouse',isPrimary:true,button:0,...extra}));
+ for(let i=0;i<30;i++)event(owner,'pointerup',i);
+ event(host,'pointerdown',1,{button:2});event(host,'pointerdown',2,{isPrimary:false});
+ assert.equal(wakes,0);
+ event(host,'pointerenter');event(host,'pointerenter');assert.equal(wakes,1);
+ event(host,'pointerdown');event(host,'pointerdown');assert.deepEqual(states.at(-1),[true,true]);assert.equal(wakes,2);
+ event(owner,'pointercancel',8);assert.equal(wakes,2);
+ event(owner,'pointerup',1);event(owner,'pointerup',1);assert.deepEqual(states.at(-1),[true,false]);assert.equal(wakes,3);
+ event(owner,'blur');event(owner,'blur');assert.deepEqual(states.at(-1),[false,false]);assert.equal(wakes,4);
+ disabled=true;event(host,'pointerdown');event(host,'pointerenter');assert.equal(wakes,4);
+ disabled=false;event(host,'pointerdown',3,{pointerType:'touch'});assert.deepEqual(states.at(-1),[false,true]);
+ event(owner,'pointercancel',3);assert.deepEqual(states.at(-1),[false,false]);assert.equal(wakes,6);
+ controller.abort();event(host,'pointerdown');assert.equal(wakes,6);
+});
