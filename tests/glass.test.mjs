@@ -141,3 +141,20 @@ test('GlassDialog original is restricted to public entry geometry, not teacher s
  assert.equal(publicEntryDialog({...publicNode,querySelector:()=>({})}),false);
  assert.equal(publicEntryDialog({...publicNode,matches:()=>false}),false);assert.equal(publicEntryDialog(null),false);
 });
+
+
+test('GlassInput geometry and GlassPopover MORPH are restricted to the native public shell',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {fieldLightOffsets,isNativeGlassField,popoverRimFrames}=new Function('moduleURL',pref+'\nreturn {fieldLightOffsets,isNativeGlassField,popoverRimFrames};')(scopes[0]+dir+'/adapter.js');
+ const accepted='select:is(#theme-select,#palabra-glass-style,#course-select,#word-sort,#topic-filter,#history-filter,#rank-course-select):not([multiple]):not([size]),#dictionary input#search[type="search"]';
+ const native={matches:s=>s===accepted,closest:()=>null};
+ assert.equal(isNativeGlassField(native),true);assert.equal(isNativeGlassField({...native,closest:()=>({})}),false);assert.equal(isNativeGlassField({matches:()=>false}),false);assert.equal(isNativeGlassField(null),false);
+ const r={left:10,top:20,width:200,height:40};assert.deepEqual(fieldLightOffsets(r,10,20),{x:3,y:2});assert.deepEqual(fieldLightOffsets(r,210,60),{x:-3,y:-2});assert.deepEqual(fieldLightOffsets(r,110,40),{x:0,y:0});
+ for(const [x,y] of [[9,40],[211,40],[110,19],[110,61],[NaN,40],[110,Infinity]])assert.equal(fieldLightOffsets(r,x,y),null);
+ const morph={openSpeed:30,openDamping:1,crossSpeed:16,crossDamping:.58,calmSpeed:12,openDelay:.1};
+ const frames=popoverRimFrames(state=>{state.x+=(1-state.x)*.16;},morph,{width:320,height:500},{width:80,height:44});
+ assert.equal(frames.length,41);assert.deepEqual(frames[0],{transform:'scale(0.25000,0.08800)',opacity:0});assert.deepEqual(frames.at(-1),{transform:'scale(1,1)',opacity:0});assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=1));assert.ok(frames.some(f=>f.opacity>.1));
+ assert.deepEqual(popoverRimFrames(()=>{},morph,{width:0,height:500},{width:80,height:44}),[]);
+ const css=read(dir+'/palabra.css');assert.match(css,/\[data-palabra-field-glint\]\{/);assert.match(css,/#student-accent-settings\[open\]>\[data-palabra-popup-clip\]/);
+});

@@ -424,6 +424,65 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.ok(new Set(tabs.map(t=>Math.round(t.top))).size<=2,'The visible student tabs must fit in at most two rows at 320px');
       await capture(student,'catalogue-mobile');
       await student.setViewportSize({width:390,height:844});
+      // Actual dictionary search: preserve the keyboard, native clear,
+      // geometry and filter results while GPU is suspended during input.
+      const search=student.locator("#search");await student.bringToFront();await search.scrollIntoViewIfNeeded();await search.focus();
+      await student.waitForFunction(()=>document.activeElement?.id==='search'&&document.documentElement.dataset.palabraOptics==='suspended'&&!document.querySelector('[data-schola-optics-canvas]'));
+      // Mobile WebKit may scroll the visual viewport after focus. Measure
+      // the actual client rect at dispatch, not a Playwright box captured
+      // before a later viewport update. Keep scroll cancellation enabled.
+      const stableField=await search.evaluate(n=>new Promise(resolve=>{
+        let previous='',stable=0,frames=0;
+        const tick=()=>{const r=n.getBoundingClientRect(),v=window.visualViewport;
+          const state=[r.left,r.top,r.width,r.height,scrollX,scrollY,v?.offsetLeft,v?.offsetTop,v?.width,v?.height].map(x=>Number(x||0).toFixed(2)).join('/');
+          stable=state===previous?stable+1:0;previous=state;
+          if(stable>=6||++frames>=120)resolve({stable:stable>=6,w:r.width,h:r.height,visible:r.left<innerWidth&&r.right>0&&r.top<innerHeight&&r.bottom>0});
+          else requestAnimationFrame(tick);
+        };requestAnimationFrame(tick);
+      }));
+      assert.ok(stableField.stable&&stableField.visible&&stableField.w>12&&stableField.h>8,JSON.stringify(stableField));
+      const snapshotField=()=>search.evaluate(n=>({w:n.offsetWidth,h:n.offsetHeight,arrow:getComputedStyle(n).backgroundImage,shadow:getComputedStyle(n).boxShadow,value:n.value,focused:n===document.activeElement}));
+      const beforeField=await snapshotField();
+      assert.ok(await search.evaluate(n=>!getComputedStyle(n).transitionProperty.split(',').map(s=>s.trim()).some(s=>s==='all'||s==='box-shadow')));
+      const pointer=async(type,side,pointerType='mouse')=>search.evaluate((n,{type,side,pointerType})=>{
+        const r=n.getBoundingClientRect();
+        n.dispatchEvent(new PointerEvent(type,{pointerType,isPrimary:true,pointerId:7,button:0,clientX:r.left+r.width*(side==='left'?.1:.9),clientY:r.top+r.height/2,bubbles:true}));
+      },{type,side,pointerType});
+      const fieldAudit=async(direction)=>{
+        try{await student.waitForFunction(direction=>parseFloat(document.querySelector('#search').style.getPropertyValue('--pd-field-light-x'))*direction>2,direction,{timeout:10000});}
+        catch(error){const state=await search.evaluate(n=>{const r=n.getBoundingClientRect(),v=window.visualViewport;return {style:document.documentElement.dataset.palabraStyle,optics:document.documentElement.dataset.palabraOptics,visible:!document.hidden,focused:n===document.activeElement,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,dialog:!!document.querySelector('dialog[open]'),rect:[r.left,r.top,r.width,r.height],scroll:[scrollX,scrollY],visual:[v?.offsetLeft,v?.offsetTop,v?.width,v?.height],offset:n.style.getPropertyValue('--pd-field-light-x'),glint:n.hasAttribute('data-palabra-field-glint')};});throw Error('Native search reflection '+direction+': '+JSON.stringify(state),{cause:error});}
+      };
+      await pointer('pointermove','left');await fieldAudit(1);
+      const lit=await snapshotField();assert.notEqual(lit.shadow,beforeField.shadow);assert.deepEqual({...lit,shadow:beforeField.shadow},beforeField);
+      await pointer('pointermove','right');await fieldAudit(-1);
+      assert.notEqual((await snapshotField()).shadow,lit.shadow);
+      await pointer('pointerout','right');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));assert.deepEqual(await snapshotField(),beforeField);
+      await pointer('pointerdown','left','touch');await student.waitForFunction(()=>document.querySelector('#search').hasAttribute('data-palabra-field-glint'));
+      await pointer('pointercancel','left','touch');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));
+      await search.blur();assert.equal(await student.locator("#cards .entry-preview").count(),2);
+      // The real appearance disclosure remains native. Audit the rim,
+      // not the data, controls or text inside the panel.
+      const appearance=student.locator('#student-accent-settings'),summary=appearance.locator(':scope > summary');
+      await summary.scrollIntoViewIfNeeded();
+      if(await appearance.evaluate(n=>n.open))await summary.click();
+      await student.evaluate(()=>{
+        const panel=document.querySelector('#student-accent-settings');window.__appearanceAudit=null;
+        const observer=new MutationObserver(()=>{
+          const clip=panel.querySelector(':scope > [data-palabra-popup-clip]'),ring=clip?.querySelector('[data-palabra-popup-ring]'),a=ring?.getAnimations()[0];
+          if(!clip||!a)return;const s=getComputedStyle(panel),r=panel.getBoundingClientRect();
+          window.__appearanceAudit={inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,contained:getComputedStyle(clip).contain.includes('paint'),duration:a.effect.getTiming().duration,opacity:s.opacity,transform:s.transform,w:r.width,h:r.height};
+        });observer.observe(panel,{childList:true});
+        window.__stopAppearanceAudit=()=>observer.disconnect();
+      });
+      await summary.click();await student.waitForFunction(()=>window.__appearanceAudit!==null&&document.querySelector('#student-accent-settings').open);
+      const {w:appearanceW,h:appearanceH,...appearanceAudit}=await student.evaluate(()=>window.__appearanceAudit);
+      assert.deepEqual(appearanceAudit,{inert:true,aria:'true',pointer:'none',contained:true,duration:650,opacity:'1',transform:'none'});
+      await student.waitForFunction(()=>!document.querySelector('[data-palabra-popup-clip],[data-palabra-popup-static]'));
+      assert.deepEqual(await appearance.evaluate(n=>{const r=n.getBoundingClientRect();return [r.width,r.height];}),[appearanceW,appearanceH]);
+      await student.evaluate(()=>{window.__stopAppearanceAudit();delete window.__stopAppearanceAudit;delete window.__appearanceAudit;});
+      await capture(student,'appearance-popover');await summary.click();assert.equal(await appearance.evaluate(n=>n.open),false);
+      assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeStyle);
+      assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
       // The public native entry opens immediately; only its decorative
       // rim may move, while every GPU surface remains suspended.
       await student.locator("#cards .entry-preview").first().scrollIntoViewIfNeeded();
@@ -1012,7 +1071,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
