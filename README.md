@@ -50,3 +50,8 @@ Se aplica la llegada original ARRIVE de GlassToast (omega 16, zeta .6) al aviso 
 ### Reposo óptico de las dos ediciones
 
 Se comparte bindNativePress con Studio e0658f1, adaptación de la política validada en Syntaxis bcc5067. Liberaciones inactivas o ajenas, pulsaciones duplicadas y botones secundarios no solicitan render. Se conserva la expansión óptica al pulsar y el clic/toque nativos. Prueba determinista y descriptor real con cada edición offline en Chromium/WebKit. Nueva carpeta inmutable `glass-4dd3fefa67fdd49d`, cachés v33; recursos anteriores retenidos. Cotejo exacto de paridad entre ambas ediciones. No se toca la lógica docente, Supabase, respuestas, votaciones ni motor MIT. Nueva CI pendiente; no se ha medido autonomía física.
+
+
+### Auditoría del aviso de actualización en WebKit
+
+La CI posterior a la integración v33 (48814137113) superó Chromium, smoke y recuperación de datos, pero WebKit agotó el tiempo al esperar el atributo transitorio del aviso de actualización (línea 349 de la prueba). La comprobación anterior comenzaba después de scrollIntoViewIfNeeded y podía perder los 440 ms de entrada. Se arma el observador antes de revelar el aviso y se registra su duración efectiva; se espera ausencia de otras entradas antes del estímulo y se añade diagnóstico si no comienza. Se conserva la prueba de texto, role, limpieza y trabajo offline, sin modificar HTML, cachés, superficie ni comportamiento de producción. Nueva CI pendiente; la hipótesis de carrera se confirmará con las pruebas, no se presupone que todo fallo temporal sea inocuo.

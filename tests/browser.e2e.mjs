@@ -342,14 +342,42 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           await page.waitForFunction(value=>document.documentElement.getAttribute('data-student-accent')===value,initialAccent);
           await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]'));
           assert.equal(await page.locator('#student-accent-options > [data-palabra-rim-clip]').count(),1,'Native palette rebuild must retain exactly one inert contour');
-          // Visibility-only toast test, without fetching or reloading the site.
+          // Arm the observer before showing the native status. A 440 ms
+          // animation can finish while WebKit waits for scroll stability.
+          // Preserve the actual motion/duration assertions even if the
+          // transient data attribute has already been removed.
           const status=page.locator('#site-update-status');
-          await page.evaluate(()=>{const n=document.querySelector('#site-update-status');n.textContent='Comprobación de prueba';n.hidden=false;});
-          await status.scrollIntoViewIfNeeded();
-          await page.waitForFunction(()=>document.querySelector('#site-update-status').dataset.palabraMotion==='notice');
-          assert.equal(await status.textContent(),'Comprobación de prueba');
-          assert.equal(await status.getAttribute('role'),'status');
-          await status.evaluate(n=>{n.hidden=true;n.textContent='';});
+          await page.waitForFunction(()=>!document.querySelector('[data-palabra-motion]'));
+          await page.evaluate(()=>{
+            const n=document.querySelector('#site-update-status'),audit={started:false,duration:null};
+            window.__toastAudit=audit;
+            const observer=new MutationObserver(()=>{
+              if(n.dataset.palabraMotion==='notice'){
+                audit.started=true;
+                const animation=n.getAnimations().find(a=>a.effect?.target===n);
+                if(animation)audit.duration=animation.effect.getTiming().duration;
+              }
+            });
+            observer.observe(n,{attributes:true,attributeFilter:['data-palabra-motion']});
+            window.__stopToastAudit=()=>observer.disconnect();
+            n.textContent='Comprobación de prueba';n.hidden=false;
+          });
+          try{
+            await status.scrollIntoViewIfNeeded();
+            try{await page.waitForFunction(()=>window.__toastAudit.started);}
+            catch(error){
+              const diagnostic=await status.evaluate(n=>{
+                const r=n.getBoundingClientRect();
+                return {audit:window.__toastAudit,hidden:n.hidden,documentHidden:document.hidden,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,style:document.documentElement.dataset.palabraStyle,rect:[r.left,r.top,r.right,r.bottom],viewport:[innerWidth,innerHeight],animations:document.querySelectorAll('[data-palabra-motion]').length,focusInside:n.contains(document.activeElement)};
+              });
+              throw Error('Native toast did not start: '+JSON.stringify(diagnostic),{cause:error});
+            }
+            assert.deepEqual(await page.evaluate(()=>window.__toastAudit),{started:true,duration:440});
+            assert.equal(await status.textContent(),'Comprobación de prueba');
+            assert.equal(await status.getAttribute('role'),'status');
+          }finally{
+            await page.evaluate(()=>{window.__stopToastAudit();delete window.__toastAudit;delete window.__stopToastAudit;const n=document.querySelector('#site-update-status');n.hidden=true;n.textContent='';});
+          }
           await page.waitForFunction(()=>!document.querySelector('#site-update-status').hasAttribute('data-palabra-motion'));
         }
         await page.locator("#student-accent-settings > summary").click();
