@@ -426,20 +426,39 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await student.setViewportSize({width:390,height:844});
       // Actual dictionary search: preserve the keyboard, native clear,
       // geometry and filter results while GPU is suspended during input.
-      const search=student.locator("#search");await search.scrollIntoViewIfNeeded();await search.focus();
+      const search=student.locator("#search");await student.bringToFront();await search.scrollIntoViewIfNeeded();await search.focus();
       await student.waitForFunction(()=>document.activeElement?.id==='search'&&document.documentElement.dataset.palabraOptics==='suspended'&&!document.querySelector('[data-schola-optics-canvas]'));
+      // Mobile WebKit may scroll the visual viewport after focus. Measure
+      // the actual client rect at dispatch, not a Playwright box captured
+      // before a later viewport update. Keep scroll cancellation enabled.
+      const stableField=await search.evaluate(n=>new Promise(resolve=>{
+        let previous='',stable=0,frames=0;
+        const tick=()=>{const r=n.getBoundingClientRect(),v=window.visualViewport;
+          const state=[r.left,r.top,r.width,r.height,scrollX,scrollY,v?.offsetLeft,v?.offsetTop,v?.width,v?.height].map(x=>Number(x||0).toFixed(2)).join('/');
+          stable=state===previous?stable+1:0;previous=state;
+          if(stable>=6||++frames>=120)resolve({stable:stable>=6,w:r.width,h:r.height,visible:r.left<innerWidth&&r.right>0&&r.top<innerHeight&&r.bottom>0});
+          else requestAnimationFrame(tick);
+        };requestAnimationFrame(tick);
+      }));
+      assert.ok(stableField.stable&&stableField.visible&&stableField.w>12&&stableField.h>8,JSON.stringify(stableField));
       const snapshotField=()=>search.evaluate(n=>({w:n.offsetWidth,h:n.offsetHeight,arrow:getComputedStyle(n).backgroundImage,shadow:getComputedStyle(n).boxShadow,value:n.value,focused:n===document.activeElement}));
-      const beforeField=await snapshotField(),fr=await search.boundingBox();assert.ok(fr&&fr.width>12&&fr.height>8);
+      const beforeField=await snapshotField();
       assert.ok(await search.evaluate(n=>!getComputedStyle(n).transitionProperty.split(',').map(s=>s.trim()).some(s=>s==='all'||s==='box-shadow')));
-      const pointer=async(type,x,y,pointerType='mouse')=>search.dispatchEvent(type,{pointerType,isPrimary:true,pointerId:7,button:0,clientX:x,clientY:y,bubbles:true});
-      const fl=fr.x+4,fx=fr.x+fr.width-4,fy=fr.y+fr.height/2;
-      await pointer('pointermove',fl,fy);await student.waitForFunction(()=>parseFloat(document.querySelector('#search').style.getPropertyValue('--pd-field-light-x'))>2);
+      const pointer=async(type,side,pointerType='mouse')=>search.evaluate((n,{type,side,pointerType})=>{
+        const r=n.getBoundingClientRect();
+        n.dispatchEvent(new PointerEvent(type,{pointerType,isPrimary:true,pointerId:7,button:0,clientX:r.left+r.width*(side==='left'?.1:.9),clientY:r.top+r.height/2,bubbles:true}));
+      },{type,side,pointerType});
+      const fieldAudit=async(direction)=>{
+        try{await student.waitForFunction(direction=>parseFloat(document.querySelector('#search').style.getPropertyValue('--pd-field-light-x'))*direction>2,direction,{timeout:10000});}
+        catch(error){const state=await search.evaluate(n=>{const r=n.getBoundingClientRect(),v=window.visualViewport;return {style:document.documentElement.dataset.palabraStyle,optics:document.documentElement.dataset.palabraOptics,visible:!document.hidden,focused:n===document.activeElement,motion:matchMedia('(prefers-reduced-motion: reduce)').matches,dialog:!!document.querySelector('dialog[open]'),rect:[r.left,r.top,r.width,r.height],scroll:[scrollX,scrollY],visual:[v?.offsetLeft,v?.offsetTop,v?.width,v?.height],offset:n.style.getPropertyValue('--pd-field-light-x'),glint:n.hasAttribute('data-palabra-field-glint')};});throw Error('Native search reflection '+direction+': '+JSON.stringify(state),{cause:error});}
+      };
+      await pointer('pointermove','left');await fieldAudit(1);
       const lit=await snapshotField();assert.notEqual(lit.shadow,beforeField.shadow);assert.deepEqual({...lit,shadow:beforeField.shadow},beforeField);
-      await pointer('pointermove',fx,fy);await student.waitForFunction(()=>parseFloat(document.querySelector('#search').style.getPropertyValue('--pd-field-light-x'))< -2);
+      await pointer('pointermove','right');await fieldAudit(-1);
       assert.notEqual((await snapshotField()).shadow,lit.shadow);
-      await pointer('pointerout',fx,fy);await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));assert.deepEqual(await snapshotField(),beforeField);
-      await pointer('pointerdown',fl,fy,'touch');await student.waitForFunction(()=>document.querySelector('#search').hasAttribute('data-palabra-field-glint'));
-      await pointer('pointercancel',fl,fy,'touch');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));
+      await pointer('pointerout','right');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));assert.deepEqual(await snapshotField(),beforeField);
+      await pointer('pointerdown','left','touch');await student.waitForFunction(()=>document.querySelector('#search').hasAttribute('data-palabra-field-glint'));
+      await pointer('pointercancel','left','touch');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));
       await search.blur();assert.equal(await student.locator("#cards .entry-preview").count(),2);
       // The real appearance disclosure remains native. Audit the rim,
       // not the data, controls or text inside the panel.
