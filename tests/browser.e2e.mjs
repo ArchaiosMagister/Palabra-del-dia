@@ -321,6 +321,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#cards .entry-preview").count(),2);
       assert.match(await student.locator("#cards .entry-preview").first().evaluate(n=>getComputedStyle(n).boxShadow),/inset/);
       assert.ok(await student.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      const tabs=await student.locator('header nav > button:visible').evaluateAll(nodes=>nodes.map(node=>{
+        const box=node.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(node);
+        return {top:box.top,height:box.height,fit:[...range.getClientRects()].filter(r=>r.width>0&&r.height>0).every(r=>r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1)};
+      }));
+      assert.ok(tabs.length>=2&&tabs.length<=3&&tabs.every(t=>t.height>=44&&t.fit),JSON.stringify(tabs));
+      assert.ok(new Set(tabs.map(t=>Math.round(t.top))).size<=2,'The visible student tabs must fit in at most two rows at 320px');
       await capture(student,'catalogue-mobile');
       await student.setViewportSize({width:390,height:844});
       // Existing teacher/student suite now exercises the same actions with
