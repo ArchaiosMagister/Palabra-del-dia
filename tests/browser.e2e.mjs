@@ -274,8 +274,11 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await page.evaluate(async()=>{await navigator.serviceWorker.register("./sw.js",{scope:"./"});await navigator.serviceWorker.ready;});
         await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
       }
+      fs.mkdirSync(path.join(root,'glass-screenshots'),{recursive:true});
+      const capture=async(page,label)=>page.screenshot({path:path.join(root,'glass-screenshots',(engine===chromium?'chromium':'webkit')+'-'+site.name+'-'+label+'.png'),animations:'disabled'});
       const deniedBefore=deniedOptics.length;denyOptics.add(site.route);
       for(const page of [teacher,student]){
+        await page.bringToFront();
         await page.locator("#student-accent-settings > summary").click();
         const picker=page.locator("#palabra-glass-style");assert.equal(await picker.inputValue(),"classic");
         await picker.selectOption("glass");
@@ -285,6 +288,17 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         if(optical){
           await page.waitForFunction(()=>document.querySelector("header nav").dataset.scholaOpticsReady==="tabs");
           assert.ok(await page.locator("header nav > canvas").evaluate(canvas=>canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12)));
+        }
+        await page.waitForFunction(()=>document.querySelector("header nav > [data-palabra-rim-clip]"));
+        assert.equal(await page.locator("header nav > [data-palabra-rim-clip]").evaluate(n=>n.inert&&n.getAttribute('aria-hidden')==='true'&&getComputedStyle(n).contain.includes('paint')&&getComputedStyle(n).pointerEvents==='none'),true);
+        assert.equal(await page.locator("#theme-select").evaluate(n=>getComputedStyle(n).appearance),"none");
+        if(page===student){
+          await page.locator('.accent-chip[data-accent="navy"]').click();
+          await page.waitForFunction(()=>document.documentElement.dataset.studentAccent==='navy');
+          await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]'));
+          await capture(page,'accent-navy');
+          await page.locator('.accent-chip[data-accent="original"]').click();
+          await page.waitForFunction(()=>!document.documentElement.dataset.studentAccent||document.documentElement.dataset.studentAccent==='original');
         }
         await page.locator("#student-accent-settings > summary").click();
         assert.equal(await page.locator("main [data-schola-optics-canvas],dialog [data-schola-optics-canvas]").count(),0);
@@ -300,7 +314,9 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#tab-ranking").getAttribute("aria-current"),"page");
       await student.locator("#tab-dictionary").click();
       assert.equal(await student.locator("#cards .entry-preview").count(),2);
+      assert.match(await student.locator("#cards .entry-preview").first().evaluate(n=>getComputedStyle(n).boxShadow),/inset/);
       assert.ok(await student.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      await capture(student,'catalogue-mobile');
       await student.setViewportSize({width:390,height:844});
       // Existing teacher/student suite now exercises the same actions with
       // Cristal enabled. Projection and any modal suspend the two surfaces.
@@ -426,8 +442,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(JSON.stringify([...db.votes]),favoriteVotes);
        const studyVotes=JSON.stringify([...db.votes]);
        const studyRows=JSON.stringify(db.state.byCourse.get(site.course));
+       await student.bringToFront();
        await student.locator("#start-review").click();
        await student.locator("#review-reveal").click();
+       await student.waitForFunction(()=>document.querySelector('.review-answer [data-palabra-motion="reveal"]')||document.querySelector('.review-answer')?.getAnimations({subtree:true}).length>0);
+       assert.equal(await student.locator("#review-panel [data-schola-optics-canvas]").count(),0);
+       await capture(student,'review-answer');
        await student.locator('[data-review-rating="2"]').click();
        await student.locator("#review-reveal").click();
        await student.locator('[data-review-rating="0"]').click();
@@ -851,7 +871,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
