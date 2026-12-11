@@ -424,6 +424,41 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.ok(new Set(tabs.map(t=>Math.round(t.top))).size<=2,'The visible student tabs must fit in at most two rows at 320px');
       await capture(student,'catalogue-mobile');
       await student.setViewportSize({width:390,height:844});
+      // The public native entry opens immediately; only its decorative
+      // rim may move, while every GPU surface remains suspended.
+      await student.locator("#cards .entry-preview").first().scrollIntoViewIfNeeded();
+      await student.evaluate(()=>{
+        const dialog=document.querySelector('#entry-dialog');
+        window.__entryGlassAudit=null;
+        const observer=new MutationObserver(()=>{
+          const clip=dialog.querySelector(':scope > [data-palabra-dialog-clip]'),ring=clip?.querySelector('[data-palabra-dialog-ring]'),a=ring?.getAnimations()[0];
+          if(!clip||!a)return;
+          const style=getComputedStyle(dialog),r=dialog.getBoundingClientRect();
+          window.__entryGlassAudit={inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,contained:getComputedStyle(clip).contain.includes('paint'),duration:a.effect.getTiming().duration,transform:style.transform,opacity:style.opacity,focused:dialog.contains(document.activeElement),w:r.width,h:r.height,scrollHeight:dialog.scrollHeight};
+        });observer.observe(dialog,{childList:true});
+        window.__stopEntryGlassAudit=()=>observer.disconnect();
+      });
+      const entryButton=student.locator("#cards .entry-preview").first();
+      await entryButton.click();
+      await student.waitForFunction(()=>window.__entryGlassAudit!==null&&document.querySelector('#entry-dialog').open&&!document.querySelector('[data-schola-optics-canvas]'));
+      const {w,h,scrollHeight,...entryAudit}=await student.evaluate(()=>window.__entryGlassAudit);
+      assert.deepEqual(entryAudit,{inert:true,aria:'true',pointer:'none',contained:true,duration:600,transform:'none',opacity:'1',focused:true});
+      assert.equal(await student.locator('html').getAttribute('data-palabra-style'),'classic');
+      await student.waitForFunction(()=>!document.querySelector('[data-palabra-dialog-clip]'));
+      assert.deepEqual(await student.locator('#entry-dialog').evaluate(n=>{const r=n.getBoundingClientRect();return [r.width,r.height,n.scrollHeight];}),[w,h,scrollHeight]);
+      await student.evaluate(()=>{window.__stopEntryGlassAudit();delete window.__stopEntryGlassAudit;delete window.__entryGlassAudit;});
+      await capture(student,'entry-dialog');
+      await student.locator("#close-entry-dialog").click();
+      await student.waitForFunction(()=>!document.querySelector('#entry-dialog').open&&document.documentElement.dataset.palabraStyle==='glass');
+      await student.emulateMedia({reducedMotion:'reduce'});
+      await entryButton.click();
+      await student.waitForFunction(()=>document.querySelector('#entry-dialog').open);
+      assert.equal(await student.locator('[data-palabra-dialog-clip]').count(),0);
+      await student.locator("#close-entry-dialog").click();
+      await student.emulateMedia({reducedMotion:'no-preference'});
+      await student.waitForFunction(()=>document.documentElement.dataset.palabraStyle==='glass'&&!matchMedia('(prefers-reduced-motion: reduce)').matches);
+      assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeStyle);
+      assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
       // Existing teacher/student suite now exercises the same actions with
       // Cristal enabled. Projection and any modal suspend the two surfaces.
       // Seed real, browser-encoded JPEGs for both published and pending words.
@@ -977,7 +1012,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);

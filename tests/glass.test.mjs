@@ -126,3 +126,18 @@ test('short touch candidates retain identity and cancel on drag or boundary',()=
  tap.begin(1,20,20,rect);tap.cancel();assert.equal(tap.finish(1,20,20,rect),false);
  tap.begin(1,NaN,20,rect);assert.equal(tap.finish(1,20,20,rect),false);
 });
+
+
+test('GlassDialog original is restricted to public entry geometry, not teacher statistics',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {DIALOG_ARRIVE,dialogRimFrames,publicEntryDialog}=new Function('moduleURL',pref+'\nreturn {DIALOG_ARRIVE,dialogRimFrames,publicEntryDialog};')('https://example.test/adapter.js');
+ assert.deepEqual(DIALOG_ARRIVE,[0,.094,.303,.54,.752,.914,1.02,1.076,1.094,1.089,1.07,1.048,1.027,1.011,1,.993,.991,.991,.993,.995,1]);
+ const frames=dialogRimFrames();assert.equal(frames.length,21);
+ assert.deepEqual(frames[0],{transform:'scale(0.92000)',opacity:0});assert.deepEqual(frames.at(-1),{transform:'scale(1.00000)',opacity:0});
+ assert.ok(frames.some(f=>f.transform==='scale(1.00752)'));assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=1));
+ const publicNode={matches:selector=>selector==='#entry-dialog[open]',querySelector:()=>null};
+ assert.equal(publicEntryDialog(publicNode),true);
+ assert.equal(publicEntryDialog({...publicNode,querySelector:()=>({})}),false);
+ assert.equal(publicEntryDialog({...publicNode,matches:()=>false}),false);assert.equal(publicEntryDialog(null),false);
+});
