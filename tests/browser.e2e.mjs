@@ -654,15 +654,45 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        assert.equal(await student.locator("#entry-favorite").getAttribute("aria-pressed"),"true");
        await student.locator("#close-entry-dialog").click();
        const favoriteSwitch=student.locator("#favorites-only");
+       await student.bringToFront();
        const switchState=()=>favoriteSwitch.evaluate(n=>{
          const s=getComputedStyle(n);return {checked:n.checked,w:n.offsetWidth,h:n.offsetHeight,type:n.type,role:n.getAttribute('role'),position:s.backgroundPosition,appearance:s.appearance,transition:s.transitionProperty,duration:s.transitionDuration};
        });
-       const beforeSwitch=await switchState();
+       // Closing the native dialog schedules the glass adapter on the next
+       // frame. WebKit can still be in Classic and Chromium can be in a
+       // transition from the native face. Do not compare transient values.
+       const settledSwitch=async checked=>{
+         try{
+           await student.waitForFunction(checked=>{
+             const n=document.querySelector('#favorites-only');
+             if(!n||n.checked!==checked||document.hidden||document.querySelector('dialog[open]')||document.documentElement.dataset.palabraStyle!=='glass')return false;
+             const s=getComputedStyle(n);
+             return s.appearance==='none'&&n.offsetWidth===40&&n.offsetHeight===24&&
+               !n.getAnimations().some(a=>a.playState==='running'||a.pending);
+           },checked,{timeout:10000});
+           await student.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+           await student.waitForFunction(()=>!document.querySelector('#favorites-only').getAnimations().some(a=>a.playState==='running'||a.pending));
+         }catch(error){
+           const state=await favoriteSwitch.evaluate(n=>({checked:n.checked,disabled:n.disabled,style:document.documentElement.dataset.palabraStyle,hidden:document.hidden,dialog:!!document.querySelector('dialog[open]'),appearance:getComputedStyle(n).appearance,position:getComputedStyle(n).backgroundPosition,animations:n.getAnimations().map(a=>({state:a.playState,property:a.transitionProperty}))}));
+           throw Error('Favorite switch did not settle: '+JSON.stringify(state),{cause:error});
+         }
+         return switchState();
+       };
+       const beforeSwitch=await settledSwitch(false);
        assert.equal(beforeSwitch.type,'checkbox');assert.equal(beforeSwitch.role,null);
        assert.equal(beforeSwitch.appearance,'none');assert.equal(beforeSwitch.w,40);assert.equal(beforeSwitch.h,24);
        assert.match(beforeSwitch.transition,/background-position/);assert.match(beforeSwitch.duration,/0\.65s/);
+       await favoriteSwitch.evaluate(n=>{
+         window.__favoriteSwitchMotion=[];
+         const record=e=>{if(e.propertyName.startsWith('background-position'))window.__favoriteSwitchMotion.push(e.propertyName);};
+         n.addEventListener('transitionrun',record);
+         window.__stopFavoriteSwitchMotion=()=>n.removeEventListener('transitionrun',record);
+       });
        await favoriteSwitch.focus();await favoriteSwitch.press('Space');assert.equal(await favoriteSwitch.isChecked(),true);
-       await student.waitForFunction(position=>getComputedStyle(document.querySelector('#favorites-only')).backgroundPosition!==position,beforeSwitch.position);
+       await student.waitForFunction(()=>window.__favoriteSwitchMotion.length>0);
+       const checkedSwitch=await settledSwitch(true);
+       assert.notEqual(checkedSwitch.position,beforeSwitch.position);
+       assert.deepEqual({...checkedSwitch,checked:false,position:beforeSwitch.position},beforeSwitch);
        assert.equal(await favoriteSwitch.evaluate(n=>document.activeElement===n),true);
        assert.equal(await student.locator("#cards .entry-preview").count(),1);
        assert.equal(await student.locator("#cards [data-open-entry='"+sourceId+"']").count(),1);
@@ -670,10 +700,13 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        await student.locator("#entry-favorite").click();
        await student.locator("#close-entry-dialog").click();
        assert.equal(await student.locator("#cards .entry-preview").count(),0);
+       assert.deepEqual(await settledSwitch(true),checkedSwitch);
+       await student.evaluate(()=>{window.__favoriteSwitchMotion.length=0;});
        await favoriteSwitch.uncheck();
        assert.equal(await favoriteSwitch.isChecked(),false);
-       await student.waitForFunction(position=>getComputedStyle(document.querySelector('#favorites-only')).backgroundPosition===position,beforeSwitch.position);
-       assert.deepEqual(await switchState(),beforeSwitch);
+       await student.waitForFunction(()=>window.__favoriteSwitchMotion.length>0);
+       assert.deepEqual(await settledSwitch(false),beforeSwitch);
+       await student.evaluate(()=>{window.__stopFavoriteSwitchMotion();delete window.__stopFavoriteSwitchMotion;delete window.__favoriteSwitchMotion;});
        await student.locator("#dictionary-history-options > summary").click();
        assert.equal(JSON.stringify([...db.votes]),favoriteVotes);
        const studyVotes=JSON.stringify([...db.votes]);
