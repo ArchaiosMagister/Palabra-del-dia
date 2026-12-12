@@ -524,7 +524,69 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await student.bringToFront();
       await student.setViewportSize({width:834,height:1194});
       await auditRim(student,'header nav',student.locator('#tab-ranking'),student.locator('#tab-dictionary'),['tab-ranking','tab-dictionary']);
+      await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-arrival-clip],[data-palabra-motion]'));
+      // Measure a settled native dictionary, then leave it before arming
+      // the arrival observer. The initial visit is not a return visit.
+      await student.locator('header nav').scrollIntoViewIfNeeded();
+      await student.evaluate(()=>new Promise(resolve=>{
+        let previous='',stable=0,frames=0;
+        const tick=()=>{const v=visualViewport,key=[innerWidth,innerHeight,scrollX,scrollY,v?.width,v?.height,v?.offsetLeft,v?.offsetTop,...[...document.querySelectorAll('#cards button.entry-preview[data-open-entry]')].flatMap(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height];})].map(x=>Number(x||0).toFixed(2)).join('/');
+          stable=key===previous?stable+1:0;previous=key;if(stable>=6||++frames>=180)resolve();else requestAnimationFrame(tick);
+        };requestAnimationFrame(tick);
+      }));
+      await student.evaluate(()=>{
+        const cards=document.querySelector('#cards'),seen=new WeakSet();
+        const geometry=n=>{const r=n.getBoundingClientRect(),t=n.querySelector('.preview-term').getBoundingClientRect(),s=getComputedStyle(n);return {w:r.width,h:r.height,title:[t.x-r.x,t.y-r.y,t.width,t.height],ink:s.color,fill:s.backgroundColor,transform:s.transform,scale:s.scale,opacity:s.opacity};};
+        const audit={baseline:[...cards.querySelectorAll('button.entry-preview[data-open-entry]')].map(geometry),samples:[]};
+        window.__cardArrivalAudit=audit;
+        const observer=new MutationObserver(()=>{
+          if(!audit.armed||document.querySelector('#tab-dictionary')?.getAttribute('aria-current')!=='page')return;
+          for(const host of cards.querySelectorAll('button.entry-preview[data-open-entry]')){
+            const clip=host.querySelector(':scope>[data-palabra-card-arrival-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
+            if(!a||seen.has(a))continue;
+            seen.add(a);const timing=a.effect.getTiming();a.pause();a.currentTime=timing.delay+180;
+            audit.samples.push({index:[...cards.querySelectorAll('button.entry-preview[data-open-entry]')].indexOf(host),geometry:geometry(host),duration:timing.duration,delay:timing.delay,inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,contained:getComputedStyle(clip).contain.includes('paint'),ringOpacity:Number(getComputedStyle(ring).opacity),ringTransform:getComputedStyle(ring).transform,hostAnimations:host.getAnimations().filter(x=>x.effect?.getKeyframes().some(k=>['transform','translate','scale','opacity'].some(p=>p in k))).length,canvas:!!host.querySelector('[data-schola-optics-canvas]')});
+          }
+        });observer.observe(cards,{childList:true,subtree:true});window.__stopCardArrivalAudit=()=>observer.disconnect();
+      });
+      await student.locator('#tab-ranking').click();
+      await student.waitForFunction(()=>document.querySelector('#tab-ranking')?.getAttribute('aria-current')==='page'&&document.querySelector('#dictionary').classList.contains('hidden')&&!document.querySelector('[data-palabra-card-arrival-clip]'));
+      // A render must have observed the genuine departure, including in
+      // WebKit where the native visibility changes before the next RAF.
+      await student.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await student.evaluate(()=>{window.__cardArrivalAudit.armed=true;});
+      await student.locator('#tab-dictionary').click();
       assert.equal(await student.locator("#cards .entry-preview").count(),2);
+      {
+        try{
+          await student.waitForFunction(()=>window.__cardArrivalAudit.samples.length>=1);
+          const audit=await student.evaluate(()=>window.__cardArrivalAudit);
+          assert.ok(audit.samples.length<=2,JSON.stringify(audit.samples));
+          assert.deepEqual(audit.samples.map(x=>x.delay).sort((a,b)=>a-b),audit.samples.map((_,i)=>55*i));
+          for(const sample of audit.samples){
+            assert.equal(sample.duration,520);assert.equal(sample.inert,true);assert.equal(sample.aria,'true');assert.equal(sample.pointer,'none');assert.equal(sample.contained,true);assert.ok(sample.ringOpacity>.1&&sample.ringTransform!=='none');assert.equal(sample.hostAnimations,0);assert.equal(sample.canvas,false);
+            const before=audit.baseline[sample.index],after=sample.geometry;
+            for(const key of ['w','h'])assert.ok(Math.abs(before[key]-after[key])<.75,JSON.stringify({before,after}));
+            assert.ok(after.title.every((v,i)=>Math.abs(v-before.title[i])<.75),JSON.stringify({before,after}));
+            for(const key of ['ink','fill','transform','scale','opacity'])assert.equal(after[key],before[key]);
+          }
+          await student.screenshot({path:path.join(root,'glass-screenshots',(engine===chromium?'chromium':'webkit')+'-'+site.name+'-catalogue-arrival.png'),animations:'allow'});
+          await student.evaluate(()=>{for(const ring of document.querySelectorAll('[data-palabra-card-arrival-ring]'))ring.getAnimations()[0]?.play();});
+          await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static]'));
+          // Reselecting the same native section is not a new visit.
+          await student.locator('#tab-dictionary').click();
+          await student.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+          assert.equal(await student.evaluate(()=>window.__cardArrivalAudit.samples.length),audit.samples.length,'A single catalogue visit must not replay its arrival');
+        }finally{
+          await student.evaluate(()=>{
+            window.__stopCardArrivalAudit();delete window.__stopCardArrivalAudit;delete window.__cardArrivalAudit;
+            for(const ring of document.querySelectorAll('[data-palabra-card-arrival-ring]'))ring.getAnimations()[0]?.play();
+          });
+        }
+        await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static]'));
+        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeStyle);
+        assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
+      }
       await student.setViewportSize({width:320,height:760});
       await student.locator("#tab-ranking").click();
       assert.equal(await student.locator("#tab-ranking").getAttribute("aria-current"),"page");
@@ -575,11 +637,17 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await pointer('pointerout','right');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));assert.deepEqual(await snapshotField(),beforeField);
       await pointer('pointerdown','left','touch');await student.waitForFunction(()=>document.querySelector('#search').hasAttribute('data-palabra-field-glint'));
       await pointer('pointercancel','left','touch');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));
+      // Exercise the real filter without changing its final value.
+      await search.fill('zzzz-test-no-entry');
+      await student.waitForFunction(()=>!document.querySelector('#cards button.entry-preview[data-open-entry]'));
+      await search.fill('');
+      await student.waitForFunction(()=>document.querySelectorAll('#cards button.entry-preview[data-open-entry]').length===2);
+      assert.equal(await student.locator('[data-palabra-card-arrival-clip]').count(),0);
       await search.blur();assert.equal(await student.locator("#cards .entry-preview").count(),2);
       {
         const card=student.locator('#cards button.entry-preview[data-open-entry]').first();
         await card.scrollIntoViewIfNeeded();
-        await student.waitForFunction(()=>!document.querySelector('#cards [data-palabra-motion]')&&document.documentElement.dataset.palabraStyle==='glass');
+        await student.waitForFunction(()=>!document.querySelector('#cards [data-palabra-motion],#cards [data-palabra-card-arrival-clip]')&&document.documentElement.dataset.palabraStyle==='glass');
         const stable=await card.evaluate(n=>new Promise(resolve=>{
           let previous='',count=0,frames=0;
           const tick=()=>{const r=n.getBoundingClientRect(),v=window.visualViewport;
@@ -1276,7 +1344,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-local-sweep]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static],[data-palabra-local-sweep]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
