@@ -576,6 +576,49 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       await pointer('pointerdown','left','touch');await student.waitForFunction(()=>document.querySelector('#search').hasAttribute('data-palabra-field-glint'));
       await pointer('pointercancel','left','touch');await student.waitForFunction(()=>!document.querySelector('[data-palabra-field-glint]'));
       await search.blur();assert.equal(await student.locator("#cards .entry-preview").count(),2);
+      {
+        const card=student.locator('#cards button.entry-preview[data-open-entry]').first();
+        await card.scrollIntoViewIfNeeded();
+        await student.waitForFunction(()=>!document.querySelector('#cards [data-palabra-motion]')&&document.documentElement.dataset.palabraStyle==='glass');
+        const stable=await card.evaluate(n=>new Promise(resolve=>{
+          let previous='',count=0,frames=0;
+          const tick=()=>{const r=n.getBoundingClientRect(),v=window.visualViewport;
+            const key=[r.left,r.top,r.width,r.height,scrollX,scrollY,v?.offsetLeft,v?.offsetTop,v?.width,v?.height].map(x=>Number(x||0).toFixed(2)).join('/');
+            count=key===previous?count+1:0;previous=key;
+            if(count>=6||++frames>=120)resolve({stable:count>=6,w:r.width,h:r.height,visible:r.left<innerWidth&&r.right>0&&r.top<innerHeight&&r.bottom>0});
+            else requestAnimationFrame(tick);
+          };requestAnimationFrame(tick);
+        }));
+        assert.ok(stable.stable&&stable.visible&&stable.w>12&&stable.h>12,JSON.stringify(stable));
+        const inspect=()=>card.evaluate(n=>{const s=getComputedStyle(n),r=n.getBoundingClientRect();return {geometry:[r.x,r.y,r.width,r.height],fill:s.backgroundColor,image:s.backgroundImage,ink:s.color,shadow:s.boxShadow};});
+        const cardPointer=(type,side,pointerType='mouse')=>card.evaluate((n,{type,side,pointerType})=>{
+          const r=n.getBoundingClientRect(),ratio=side==='left'?.1:.9;
+          n.dispatchEvent(new PointerEvent(type,{pointerType,isPrimary:true,pointerId:17,button:0,clientX:r.left+r.width*ratio,clientY:r.top+r.height*ratio,bubbles:true}));
+        },{type,side,pointerType});
+        await cardPointer('pointerout','left');
+        const initial=await inspect();
+        const waitCard=direction=>student.waitForFunction(direction=>{
+          const n=document.querySelector('#cards button.entry-preview[data-open-entry]');
+          if(!n?.hasAttribute('data-palabra-card-glint'))return false;
+          const offset=getComputedStyle(n).boxShadow.match(/(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px/);
+          return parseFloat(n.style.getPropertyValue('--pd-card-light-x'))*direction>3&&offset&&Number(offset[1])*direction>2;
+        },direction);
+        await cardPointer('pointermove','left');await waitCard(1);
+        const first=await inspect();assert.notEqual(first.shadow,initial.shadow);assert.deepEqual({...first,shadow:initial.shadow},initial);
+        await cardPointer('pointermove','right');await waitCard(-1);
+        const second=await inspect();assert.notEqual(second.shadow,first.shadow);assert.deepEqual({...second,shadow:initial.shadow},initial);
+        await capture(student,'catalogue-card-rim');
+        await cardPointer('pointerout','right');
+        await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-glint]')&&!document.querySelector('#cards button.entry-preview[data-open-entry]').style.getPropertyValue('--pd-card-light-x'));
+        await cardPointer('pointerdown','left','touch');
+        await student.waitForFunction(()=>document.querySelector('#cards button.entry-preview[data-open-entry]').hasAttribute('data-palabra-card-glint'));
+        await cardPointer('pointercancel','left','touch');
+        await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-glint]'));
+        await cardPointer('pointermove','right','touch');
+        await student.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        assert.equal(await student.locator('[data-palabra-card-glint]').count(),0);
+        assert.equal(await student.locator('#unvoted-list [data-palabra-card-glint],#teacher-admin [data-palabra-card-glint],#review-panel [data-palabra-card-glint]').count(),0);
+      }
       // The real appearance disclosure remains native. Audit the rim,
       // not the data, controls or text inside the panel.
       const appearance=student.locator('#student-accent-settings'),summary=appearance.locator(':scope > summary');
@@ -1233,7 +1276,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-local-sweep]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-local-sweep]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);

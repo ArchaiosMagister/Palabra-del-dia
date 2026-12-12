@@ -190,3 +190,22 @@ test('GlassTabs: retargeting de la barra y la paleta reconstruida',()=>{
  assert.equal(recoverRimSample(null,context),null);
  assert.equal(recoverRimSample({...sample,box:[1,2,0,44]},context),null);
 });
+
+test('GlassCard directional inner rim is restricted to public catalogue buttons',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js'),css=read(dir+'/palabra.css');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {cardRimOffsets,isPublicCardRim}=new Function('moduleURL',pref+'\nreturn {cardRimOffsets,isPublicCardRim};')(scopes[0]+dir+'/adapter.js');
+ const card={matches:s=>s==='#cards button.entry-preview[data-open-entry]',closest:()=>null};
+ assert.equal(isPublicCardRim(card),true);assert.equal(isPublicCardRim(null),false);
+ assert.equal(isPublicCardRim({...card,closest:()=>({})}),false);
+ assert.equal(isPublicCardRim({...card,matches:()=>false}),false);
+ assert.equal(isPublicCardRim({...card,matches:()=>true}),false);
+ const r={left:10,top:20,width:200,height:40};
+ assert.deepEqual(cardRimOffsets(r,10,20),{x:5,y:4});
+ assert.deepEqual(cardRimOffsets(r,210,60),{x:-5,y:-4});
+ assert.deepEqual(cardRimOffsets(r,110,40),{x:0,y:0});
+ for(const [x,y] of [[9,40],[211,40],[110,19],[110,61],[NaN,40],[110,Infinity]])assert.equal(cardRimOffsets(r,x,y),null);
+ assert.equal(cardRimOffsets({...r,width:0},10,40),null);
+ assert.match(css,/#cards button\.entry-preview\[data-open-entry\]\[data-palabra-card-glint\]/);
+ assert.match(css,/var\(--pd-card-shadow\)/);
+});
