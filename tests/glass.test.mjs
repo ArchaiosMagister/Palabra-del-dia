@@ -245,3 +245,21 @@ test('Catalogue arrival is consumed once per actual native section visit',()=>{
  assert.deepEqual(update({tab:ranking,pending:false},dictionary,{active:true}),armed);
  assert.deepEqual(update({tab:ranking,pending:false},dictionary,{active:true,blocked:true}),consumed);
 });
+
+test('GlassButton: fixed public navigation and update commands have a separate fallback rim',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js'),css=read(dir+'/palabra.css');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {COMMAND_RIM_TARGETS,isNativeCommandRim}=new Function('moduleURL',pref+'\nreturn {COMMAND_RIM_TARGETS,isNativeCommandRim};')(scopes[0]+dir+'/adapter.js');
+ assert.equal(COMMAND_RIM_TARGETS,'header nav>button:is(#tab-dictionary,#tab-ranking),#site-update');
+ const native={matches:s=>s===COMMAND_RIM_TARGETS,closest:()=>null,querySelector:()=>null};
+ assert.equal(isNativeCommandRim(native),true);assert.equal(isNativeCommandRim(null),false);
+ assert.equal(isNativeCommandRim({...native,matches:()=>false}),false);
+ assert.equal(isNativeCommandRim({...native,matches:s=>s===COMMAND_RIM_TARGETS||s.includes('[aria-busy="true"]')}),false);
+ for(const ancestor of ['dialog','#teacher-admin','#academic-admin','.vote-area','#login-panel','#review-panel','[data-schola-optics-ready]','[data-palabra-rim-moving]','[hidden]','[inert]','.hidden']){
+   assert.equal(isNativeCommandRim({...native,closest:s=>s.includes(ancestor)?{}:null}),false);
+ }
+ assert.equal(isNativeCommandRim({...native,querySelector:()=>({})}),false);
+ assert.match(css,/box-shadow:var\(--pd-command-light\),inset 0 1px 0 var\(--pd-shine\),inset 0 0 0 1px var\(--pd-rim\)/);
+ assert.match(css,/box-shadow:var\(--pd-command-light\),inset 0 1px 0 var\(--pd-shine\),0 3px 9px var\(--pd-depth\)/);
+ assert.ok(css.includes(':is(header nav>button:is(#tab-dictionary,#tab-ranking),#site-update)[data-palabra-command-glint]'),'Active rule must match base specificity');
+});

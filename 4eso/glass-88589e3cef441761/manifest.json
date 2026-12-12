@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "version": "0.1.0-rc.1",
+  "compiler": "22.23.5",
+  "files": [
+    {
+      "path": "LICENSE.txt",
+      "gitBlob": "5ebf61bea63c5331eace3da26f68300aedfcf5bf"
+    },
+    {
+      "path": "adapter.js",
+      "gitBlob": "ada0c1d8918d7c3d8f6f2c5496aa6c7b5d0fce60"
+    },
+    {
+      "path": "dom-snapshot.js",
+      "gitBlob": "66098f11fb84c312dd5a5f28932e86f99a261713"
+    },
+    {
+      "path": "engine.js",
+      "gitBlob": "2264b57509846cdc82ba6c4d0f65719466601191"
+    },
+    {
+      "path": "palabra.css",
+      "gitBlob": "adbc9c36e6f5e7c307638ca5da4d23a79038f495"
+    },
+    {
+      "path": "runtime.js",
+      "gitBlob": "502c1c6c5ef112286f1ecdcc85c1d22b1b80c714"
+    },
+    {
+      "path": "styles.css",
+      "gitBlob": "08cc5dcfa87f661c193ad922e6e81879fb2e9294"
+    },
+    {
+      "path": "surface.js",
+      "gitBlob": "e796eaca89c0962c504133616991cca073c964e2"
+    },
+    {
+      "path": "upstream.json",
+      "gitBlob": "5a27c5e290662efac7603d7f0a3e20809f1e6f06"
+    }
+  ]
+}
