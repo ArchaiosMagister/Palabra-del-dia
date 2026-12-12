@@ -158,3 +158,18 @@ test('GlassInput geometry and GlassPopover MORPH are restricted to the native pu
  assert.deepEqual(popoverRimFrames(()=>{},morph,{width:0,height:500},{width:80,height:44}),[]);
  const css=read(dir+'/palabra.css');assert.match(css,/\[data-palabra-field-glint\]\{/);assert.match(css,/#student-accent-settings\[open\]>\[data-palabra-popup-clip\]/);
 });
+
+test('GlassSwitch del filtro de favoritos y barrido de luz exclusivamente decorativo',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js'),css=read(dir+'/palabra.css');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {SWITCH_SPRING,SWITCH_MS,switchCurve}=new Function('moduleURL',pref+'\nreturn {SWITCH_SPRING,SWITCH_MS,switchCurve};')(scopes[0]+dir+'/adapter.js');
+ assert.deepEqual(SWITCH_SPRING,{omega:15,zeta:.7});assert.equal(SWITCH_MS,650);
+ const step=(s,target,{omega,zeta},dt)=>{const d=s.x-target,wd=omega*Math.sqrt(1-zeta*zeta),b=(s.v+zeta*omega*d)/wd,e=Math.exp(-zeta*omega*dt),c=Math.cos(wd*dt),sin=Math.sin(wd*dt),x=(d*c+b*sin)*e;s.x=target+x;s.v=e*wd*(b*c-d*sin)-zeta*omega*x;};
+ const values=switchCurve(step).slice(7,-1).split(',').map(Number);
+ assert.equal(values.length,34);assert.equal(values[0],0);assert.equal(values.at(-1),1);assert.ok(Math.max(...values)>1.04&&Math.max(...values)<1.05);
+ assert.match(css,/#dictionary #favorites-only\[type="checkbox"\]:not\(:indeterminate\)/);
+ assert.match(css,/background-position 650ms var\(--pd-switch-spring/);
+ assert.match(css,/header \.masthead h1\[data-palabra-local-sweep\]::after/);
+ assert.match(css,/animation:palabra-local-sweep 720ms/);
+ assert.doesNotMatch(s,/startViewTransition\(|sweepPage\(|preventDefault\(/);
+});
