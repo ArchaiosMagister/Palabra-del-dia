@@ -261,4 +261,5 @@ test('GlassButton: fixed public navigation and update commands have a separate f
  assert.equal(isNativeCommandRim({...native,querySelector:()=>({})}),false);
  assert.match(css,/box-shadow:var\(--pd-command-light\),inset 0 1px 0 var\(--pd-shine\),inset 0 0 0 1px var\(--pd-rim\)/);
  assert.match(css,/box-shadow:var\(--pd-command-light\),inset 0 1px 0 var\(--pd-shine\),0 3px 9px var\(--pd-depth\)/);
+ assert.ok(css.includes(':is(header nav>button:is(#tab-dictionary,#tab-ranking),#site-update)[data-palabra-command-glint]'),'Active rule must match base specificity');
 });

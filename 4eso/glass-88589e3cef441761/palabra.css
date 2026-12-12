@@ -180,10 +180,10 @@
   html[data-palabra-style="glass"] header nav:not([data-schola-optics-ready])>button:is(#tab-dictionary,#tab-ranking).active{
    box-shadow:var(--pd-command-light),inset 0 1px 0 var(--pd-shine),inset 0 0 0 1px var(--pd-rim);
   }
-  html[data-palabra-style="glass"] #site-update:not([data-schola-optics-ready]){
+  html[data-palabra-style="glass"] :is(header nav>button:is(#tab-dictionary,#tab-ranking),#site-update):is(#site-update):not([data-schola-optics-ready],[data-schola-optics-ready] *){
    box-shadow:var(--pd-command-light),inset 0 1px 0 var(--pd-shine),0 3px 9px var(--pd-depth);
   }
-  html[data-palabra-style="glass"] [data-palabra-command-glint]:not([data-schola-optics-ready],[data-schola-optics-ready] *,[data-palabra-rim-moving] *,:disabled,[aria-disabled="true"],[aria-busy="true"]){
+  html[data-palabra-style="glass"] :is(header nav>button:is(#tab-dictionary,#tab-ranking),#site-update)[data-palabra-command-glint]:not([data-schola-optics-ready],[data-schola-optics-ready] *,[data-palabra-rim-moving] *,:disabled,[aria-disabled="true"],[aria-busy="true"]){
    --pd-command-light:inset var(--pd-command-light-x,0px) var(--pd-command-light-y,0px) 3px -1px var(--pd-field-rim-light);
   }
   html[data-palabra-style="glass"] [data-palabra-gleam]:not([data-schola-optics-ready]){
