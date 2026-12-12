@@ -521,6 +521,98 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
       assert.equal(await student.locator("#tab-pending:visible").count(),0);
       assert.equal(await student.locator("#teacher-projection-open:visible").count(),0);
+      // Isolated browser without WebGL: preserve the original installed
+      // shell and native data tests in the teacher and student contexts.
+      const fallback=await browser.newContext({viewport:{width:834,height:1194},hasTouch:true,deviceScaleFactor:1});
+      try{
+        const plain=await fallback.newPage(),fallbackErrors=[];
+        plain.on('pageerror',err=>fallbackErrors.push(err.message));
+        await plain.addInitScript(()=>{
+          window.__testRole='student';
+          const native=HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext=function(type,...args){return /^(webgl|experimental-webgl)/.test(type)?null:native.call(this,type,...args);};
+          localStorage.setItem('palabra-glass-style-bach-v1','glass');
+          localStorage.setItem('palabra-glass-style-4eso-v1','glass');
+        });
+        await plain.exposeFunction("__mockQuery",q=>db.query(q));
+        await plain.route("https://cdn.jsdelivr.net/**",route=>route.fulfill({status:200,contentType:"application/javascript",body:route.request().url().includes("supabase-js")?mockSdk:"window.QRCode=function(){};"}));
+        await plain.route("https://fonts.googleapis.com/**",route=>route.fulfill({status:200,contentType:"text/css",body:""}));
+        await plain.route("https://fonts.gstatic.com/**",route=>route.fulfill({status:204,body:""}));
+        await plain.goto(url,{waitUntil:"domcontentloaded"});await plain.bringToFront();
+        await plain.waitForFunction(()=>document.documentElement.dataset.palabraOptics==='fallback');
+        await plain.locator('#cards .entry-preview').first().waitFor();
+        const ranking=plain.locator('#tab-ranking'),dictionary=plain.locator('#tab-dictionary');
+        await ranking.scrollIntoViewIfNeeded();await ranking.blur();await plain.mouse.move(1,1);
+        // Wait for painted selection geometry, not only a synchronous
+        // change to aria-current or absence of a pending marker.
+        const waitAligned=()=>plain.waitForFunction(()=>{
+          const group=document.querySelector('header nav'),ring=group?.querySelector('[data-palabra-rim-ring]'),selected=group?.querySelector('button.active');
+          if(!ring||!selected||ring.getAnimations().length||group.hasAttribute('data-palabra-rim-moving'))return false;
+          const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();
+          return Math.abs(a.x-b.x)<1.5&&Math.abs(a.y-b.y)<1.5&&Math.abs(a.width-b.width)<1&&Math.abs(a.height-b.height)<1;
+        });
+        await waitAligned();
+        await plain.waitForFunction(()=>!document.querySelector('[data-palabra-card-arrival-clip],[data-palabra-motion],[data-palabra-command-glint]'));
+        const stable=await ranking.evaluate(n=>new Promise(resolve=>{
+          let last='',count=0,frames=0;
+          const tick=()=>{const r=n.getBoundingClientRect(),v=visualViewport,key=[r.left,r.top,r.width,r.height,scrollX,scrollY,v?.offsetLeft,v?.offsetTop,v?.width,v?.height].map(x=>Number(x||0).toFixed(2)).join('/');
+            count=last===key?count+1:0;last=key;
+            if(count>=6||++frames>=180)resolve({stable:count>=6,w:r.width,h:r.height,visible:r.left<innerWidth&&r.right>0&&r.top<innerHeight&&r.bottom>0});else requestAnimationFrame(tick);
+          };requestAnimationFrame(tick);
+        }));
+        assert.ok(stable.stable&&stable.visible&&stable.w>12&&stable.h>12,JSON.stringify(stable));
+        const inspect=()=>ranking.evaluate(n=>{const s=getComputedStyle(n),r=n.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(n);const q=range.getBoundingClientRect();return {geometry:[r.x,r.y,r.width,r.height],label:[q.x-r.x,q.y-r.y,q.width,q.height],fill:s.backgroundColor,image:s.backgroundImage,ink:s.color,selected:n.getAttribute('aria-current'),active:n.classList.contains('active'),text:n.textContent,shadow:s.boxShadow,ready:!!n.closest('[data-schola-optics-ready]')};});
+        const pointer=(type,side,pointerType='mouse')=>ranking.evaluate((n,{type,side,pointerType})=>{
+          const r=n.getBoundingClientRect(),ratio=side==='left'?.1:.9;
+          n.dispatchEvent(new PointerEvent(type,{bubbles:true,isPrimary:true,pointerType,pointerId:73,button:0,clientX:r.left+r.width*ratio,clientY:r.top+r.height*ratio}));
+        },{type,side,pointerType});
+        const waitLight=async sign=>{
+          try{await plain.waitForFunction(sign=>{
+            const n=document.querySelector('#tab-ranking');if(!n?.hasAttribute('data-palabra-command-glint'))return false;
+            const x=parseFloat(n.style.getPropertyValue('--pd-command-light-x')),y=parseFloat(n.style.getPropertyValue('--pd-command-light-y'));
+            const m=getComputedStyle(n).boxShadow.match(/(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px/);
+            return x*sign>3&&y*sign>2&&m&&Math.abs(Number(m[1])-x)<.35&&Math.abs(Number(m[2])-y)<.35;
+          },sign,{timeout:10000});}
+          catch(error){
+            const state=await ranking.evaluate(n=>({style:document.documentElement.dataset.palabraStyle,optics:document.documentElement.dataset.palabraOptics,visible:!document.hidden,focus:document.activeElement?.tagName,dialog:!!document.querySelector('dialog[open]'),moving:!!n.closest('[data-palabra-rim-moving]'),popup:!!document.querySelector('[data-palabra-popup-clip]'),glint:n.hasAttribute('data-palabra-command-glint'),offset:[n.style.getPropertyValue('--pd-command-light-x'),n.style.getPropertyValue('--pd-command-light-y')]}));
+            throw Error(site.name+' public command reflection '+sign+': '+JSON.stringify({button:await inspect(),state}),{cause:error});
+          }
+        };
+        const initial=await inspect();assert.equal(initial.ready,false);assert.equal(initial.active,false);
+        await pointer('pointermove','left');await waitLight(1);const left=await inspect();
+        await pointer('pointermove','right');await waitLight(-1);const right=await inspect();
+        assert.notEqual(left.shadow,initial.shadow);assert.notEqual(left.shadow,right.shadow);
+        for(const sample of [left,right]){
+          for(const key of ['geometry','label'])assert.ok(sample[key].every((v,i)=>Math.abs(v-initial[key][i])<.75),JSON.stringify({initial,sample}));
+          for(const key of ['fill','image','ink','selected','active','text','ready'])assert.equal(sample[key],initial[key]);
+        }
+        await capture(plain,'public-command-fallback');
+        await ranking.focus();await plain.waitForFunction(()=>!document.querySelector('[data-palabra-command-glint]'));await ranking.blur();
+        await pointer('pointerdown','left','touch');await plain.waitForFunction(()=>document.querySelector('#tab-ranking').hasAttribute('data-palabra-command-glint'));
+        await pointer('pointercancel','left','touch');await plain.waitForFunction(()=>!document.querySelector('[data-palabra-command-glint]'));
+        await pointer('pointermove','right','touch');await plain.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        assert.equal(await ranking.getAttribute('data-palabra-command-glint'),null);
+        await plain.evaluate(()=>{
+          const nav=document.querySelector('header nav');window.__movingPublic=false;
+          const observer=new MutationObserver(()=>{
+            if(!nav.hasAttribute('data-palabra-rim-moving'))return;
+            const a=nav.querySelector('[data-palabra-rim-ring]')?.getAnimations()[0];if(!a)return;
+            a.pause();a.currentTime=110;window.__movingPublic=true;
+          });observer.observe(nav,{attributes:true,attributeFilter:['data-palabra-rim-moving']});window.__stopMovingPublic=()=>observer.disconnect();
+        });
+        await ranking.click();await plain.waitForFunction(()=>document.querySelector('#tab-ranking').getAttribute('aria-current')==='page'&&window.__movingPublic);
+        await pointer('pointermove','left');await plain.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        assert.equal(await ranking.getAttribute('data-palabra-command-glint'),null);
+        await plain.evaluate(()=>{window.__stopMovingPublic();delete window.__stopMovingPublic;delete window.__movingPublic;document.querySelector('header nav [data-palabra-rim-ring]').getAnimations()[0]?.play();});
+        await waitAligned();
+        await dictionary.click();await plain.waitForFunction(()=>document.querySelector('#tab-dictionary').getAttribute('aria-current')==='page');await waitAligned();
+        assert.equal(await plain.locator('#cards .entry-preview').count(),2);
+        assert.equal(await plain.locator('[data-schola-optics-canvas]').count(),0);
+        assert.equal(await plain.locator('#tab-pending:visible,#teacher-projection-open:visible').count(),0);
+        assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeStyle);
+        assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
+        assert.deepEqual(fallbackErrors,[]);
+      }finally{await fallback.close();}
       await student.bringToFront();
       await student.setViewportSize({width:834,height:1194});
       await auditRim(student,'header nav',student.locator('#tab-ranking'),student.locator('#tab-dictionary'),['tab-ranking','tab-dictionary']);
@@ -1344,7 +1436,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static],[data-palabra-local-sweep]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static],[data-palabra-local-sweep],[data-palabra-command-glint],[data-palabra-rim-moving]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
