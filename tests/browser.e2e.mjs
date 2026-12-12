@@ -353,6 +353,29 @@ test("Real-browser teacher projection and student realtime regression",async()=>
    }finally{session.dispose();button.remove();}
   },new URL(opticalDir+'/surface.js',url).href);
   assert.deepEqual(nativePressAudit,{idle:true,unrelated:true,repeat:true,pulse:true,pulseSettled:true,cancelled:true,dragged:true,scrolled:true,still:true,disabled:true,outside:true,noSyntheticClick:true,pressed:true,held:true,settled:true,fixed:true,native:true});
+          // A real native theme change sweeps only the fixed title underline.
+          const themePicker=page.locator('#theme-select'),originalThemeChoice=await themePicker.inputValue();
+          const initialTheme=await page.locator('html').getAttribute('data-theme');
+          await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+          await page.waitForFunction(()=>{const r=document.querySelector('header .masthead h1').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight});
+          await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+          await page.evaluate(()=>{
+            const title=document.querySelector('header .masthead h1');
+            window.__sweepAudit=null;
+            const observer=new MutationObserver(()=>{
+              if(!title.hasAttribute('data-palabra-local-sweep'))return;
+              const s=getComputedStyle(title,'::after');window.__sweepAudit={name:s.animationName,duration:s.animationDuration,pointer:s.pointerEvents,width:s.width,transform:getComputedStyle(title).transform};
+            });observer.observe(title,{attributes:true,attributeFilter:['data-palabra-local-sweep']});
+            window.__stopSweepAudit=()=>observer.disconnect();
+          });
+          await themePicker.selectOption(initialTheme==='dark'?'light':'dark');
+          await page.waitForFunction(()=>window.__sweepAudit!==null);
+          assert.deepEqual(await page.evaluate(()=>window.__sweepAudit),{name:'palabra-local-sweep',duration:'0.72s',pointer:'none',width:'64px',transform:'none'});
+          await page.waitForFunction(()=>!document.querySelector('[data-palabra-local-sweep]'));
+          await page.evaluate(()=>{window.__stopSweepAudit();delete window.__stopSweepAudit;delete window.__sweepAudit;});
+          await themePicker.selectOption(originalThemeChoice);
+          await page.waitForFunction(theme=>document.documentElement.getAttribute('data-theme')===theme,initialTheme);
+          await page.waitForFunction(()=>!document.querySelector('[data-palabra-local-sweep]'));
           const initialAccent=await page.locator('html').getAttribute('data-student-accent');
           await page.locator('.accent-chip[data-accent="navy"]').click();
           await page.waitForFunction(()=>document.documentElement.dataset.studentAccent==='navy');
@@ -630,14 +653,27 @@ test("Real-browser teacher projection and student realtime regression",async()=>
        await student.locator("#entry-favorite").click();
        assert.equal(await student.locator("#entry-favorite").getAttribute("aria-pressed"),"true");
        await student.locator("#close-entry-dialog").click();
-       await student.locator("#favorites-only").check();
+       const favoriteSwitch=student.locator("#favorites-only");
+       const switchState=()=>favoriteSwitch.evaluate(n=>{
+         const s=getComputedStyle(n);return {checked:n.checked,w:n.offsetWidth,h:n.offsetHeight,type:n.type,role:n.getAttribute('role'),position:s.backgroundPosition,appearance:s.appearance,transition:s.transitionProperty,duration:s.transitionDuration};
+       });
+       const beforeSwitch=await switchState();
+       assert.equal(beforeSwitch.type,'checkbox');assert.equal(beforeSwitch.role,null);
+       assert.equal(beforeSwitch.appearance,'none');assert.equal(beforeSwitch.w,40);assert.equal(beforeSwitch.h,24);
+       assert.match(beforeSwitch.transition,/background-position/);assert.match(beforeSwitch.duration,/0\.65s/);
+       await favoriteSwitch.focus();await favoriteSwitch.press('Space');assert.equal(await favoriteSwitch.isChecked(),true);
+       await student.waitForFunction(position=>getComputedStyle(document.querySelector('#favorites-only')).backgroundPosition!==position,beforeSwitch.position);
+       assert.equal(await favoriteSwitch.evaluate(n=>document.activeElement===n),true);
        assert.equal(await student.locator("#cards .entry-preview").count(),1);
        assert.equal(await student.locator("#cards [data-open-entry='"+sourceId+"']").count(),1);
        await student.locator("#cards .entry-preview").click();
        await student.locator("#entry-favorite").click();
        await student.locator("#close-entry-dialog").click();
        assert.equal(await student.locator("#cards .entry-preview").count(),0);
-       await student.locator("#favorites-only").uncheck();
+       await favoriteSwitch.uncheck();
+       assert.equal(await favoriteSwitch.isChecked(),false);
+       await student.waitForFunction(position=>getComputedStyle(document.querySelector('#favorites-only')).backgroundPosition===position,beforeSwitch.position);
+       assert.deepEqual(await switchState(),beforeSwitch);
        await student.locator("#dictionary-history-options > summary").click();
        assert.equal(JSON.stringify([...db.votes]),favoriteVotes);
        const studyVotes=JSON.stringify([...db.votes]);
@@ -1071,7 +1107,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-local-sweep]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
