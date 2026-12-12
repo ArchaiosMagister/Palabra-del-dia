@@ -209,3 +209,19 @@ test('GlassCard directional inner rim is restricted to public catalogue buttons'
  assert.match(css,/#cards button\.entry-preview\[data-open-entry\]\[data-palabra-card-glint\]/);
  assert.match(css,/var\(--pd-card-shadow\)/);
 });
+
+test('GlassCard arrival: bounded decorative contour and stagger',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js'),css=read(dir+'/palabra.css');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames}=new Function('moduleURL',pref+'\nreturn {CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames};')(scopes[0]+dir+'/adapter.js');
+ assert.deepEqual([CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS],[520,55,3]);
+ const spring={omega:16,zeta:.6},calls=[];
+ const step=(state,target,profile,dt)=>{assert.equal(target,1);assert.equal(profile,spring);calls.push(dt);state.x+=(1-state.x)*.22;};
+ const frames=cardContourFrames(step,spring);
+ assert.equal(frames.length,34);assert.equal(calls.length,33);assert.ok(calls.every(dt=>Math.abs(dt-.52/32)<1e-8));
+ assert.deepEqual(frames[0],{transform:'scale(0.95500)',opacity:0});assert.deepEqual(frames.at(-1),{transform:'none',opacity:0});
+ assert.ok(frames.some(f=>f.opacity>.7));assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=.85));
+ assert.ok(frames.slice(0,-1).every(f=>{const scale=Number(f.transform.match(/^scale\(([\d.]+)\)$/)[1]);return scale>=.955&&scale<=1.006;}));
+ assert.match(css,/\[data-palabra-card-arrival-clip\]\{[^}]*contain:paint;pointer-events:none/);
+ assert.match(css,/\[data-palabra-card-arrival-ring\]\{[^}]*opacity:0;pointer-events:none/);
+});
