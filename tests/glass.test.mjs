@@ -173,3 +173,20 @@ test('GlassSwitch del filtro de favoritos y barrido de luz exclusivamente decora
  assert.match(css,/animation:palabra-local-sweep 720ms/);
  assert.doesNotMatch(s,/startViewTransition\(|sweepPage\(|preventDefault\(/);
 });
+
+test('GlassTabs: retargeting de la barra y la paleta reconstruida',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {SELECTION_MS,localRimBox,rimTransition,recoverRimSample}=new Function('moduleURL',pref+'\nreturn {SELECTION_MS,localRimBox,rimTransition,recoverRimSample};')(scopes[0]+dir+'/adapter.js');
+ const from=[20,10,80,44],to=[110,10,100,44];
+ assert.equal(SELECTION_MS,440);
+ assert.deepEqual(localRimBox({left:10,top:20},{left:60,top:28,width:80,height:44},{clientLeft:1,clientTop:2}),[49,6,80,44]);
+ assert.equal(localRimBox({left:10,top:20},{left:60,top:28,width:0,height:44}),null);
+ assert.equal(rimTransition(from,to),'translate(-90px,0px) scale(0.8,1)');
+ for(const invalid of [null,[],[1,2,3],[NaN,0,80,44],[0,0,0,44],[0,0,80,Infinity]])assert.equal(rimTransition(invalid,to),null);
+ const sample={id:'2',target:'0',key:'light|navy|#123456',at:100,box:from},context={id:'2',target:'0',key:sample.key,now:210};
+ assert.deepEqual(recoverRimSample(sample,context),from);
+ for(const wrong of [{id:'1'},{target:'3'},{key:'dark'},{now:540},{now:99}])assert.equal(recoverRimSample(sample,{...context,...wrong}),null);
+ assert.equal(recoverRimSample(null,context),null);
+ assert.equal(recoverRimSample({...sample,box:[1,2,0,44]},context),null);
+});

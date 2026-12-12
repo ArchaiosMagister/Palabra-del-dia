@@ -276,6 +276,50 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       }
       fs.mkdirSync(path.join(root,'glass-screenshots'),{recursive:true});
       const capture=async(page,label)=>page.screenshot({path:path.join(root,'glass-screenshots',(engine===chromium?'chromium':'webkit')+'-'+site.name+'-'+label+'.png'),animations:'disabled'});
+      // Audit actual painted geometry, not only destination CSS variables.
+      // The first native choice is paused at 110 ms. The second must start
+      // from that exact rectangle even when the palette is rebuilt.
+      const auditRim=async(page,selector,first,second,expected)=>{
+        const group=page.locator(selector);
+        await group.scrollIntoViewIfNeeded();
+        const waitAligned=()=>page.waitForFunction(selector=>{
+          const g=document.querySelector(selector),r=g?.querySelector('[data-palabra-rim-ring]'),selected=g?.querySelector('button.active,button[aria-current="page"],button[aria-pressed="true"]');
+          if(!r||!selected||r.getAnimations().length)return false;
+          const a=r.getBoundingClientRect(),b=selected.getBoundingClientRect();
+          return Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2&&Math.abs(a.width-b.width)<1;
+        },selector);
+        await waitAligned();
+        await page.evaluate(selector=>{
+          const group=document.querySelector(selector),box=n=>{const r=n.getBoundingClientRect(),g=group.getBoundingClientRect();return [r.x-g.x,r.y-g.y,r.width,r.height];};
+          const seen=new WeakSet();window.__rimAudit={initial:box(group.querySelector('[data-palabra-rim-ring]')),samples:[]};
+          const observer=new MutationObserver(()=>{
+            const ring=group.querySelector('[data-palabra-rim-ring]'),a=ring?.getAnimations()[0];
+            if(!a||seen.has(a)||window.__rimAudit.samples.length>=2)return;
+            const selected=group.querySelector('button.active,button[aria-current="page"],button[aria-pressed="true"]');
+            seen.add(a);a.pause();a.currentTime=window.__rimAudit.samples.length===0?110:0;
+            window.__rimAudit.samples.push({actual:box(ring),target:box(selected),id:selected.id||selected.dataset.accent,duration:a.effect.getTiming().duration,inert:ring.parentNode.inert,pointer:getComputedStyle(ring).pointerEvents});
+          });
+          observer.observe(group,{childList:true,attributes:true,attributeFilter:['style']});
+          window.__stopRimAudit=()=>observer.disconnect();
+        },selector);
+        try{
+          await first.click();await page.waitForFunction(()=>window.__rimAudit.samples.length===1);
+          await second.click();await page.waitForFunction(()=>window.__rimAudit.samples.length===2);
+          const audit=await page.evaluate(()=>window.__rimAudit),[a,b]=audit.samples,diff=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
+          assert.deepEqual([a.id,b.id],expected);
+          assert.equal(a.duration,440);assert.equal(b.duration,440);
+          assert.ok(a.inert&&b.inert&&a.pointer==='none'&&b.pointer==='none');
+          assert.ok(diff(a.actual,audit.initial)>1&&diff(a.actual,a.target)>1,JSON.stringify(audit));
+          assert.ok(diff(a.actual,b.actual)<1.5,'Selection rim jumped: '+JSON.stringify(audit));
+        }finally{
+          await page.evaluate(selector=>{
+            window.__stopRimAudit();delete window.__rimAudit;delete window.__stopRimAudit;
+            document.querySelector(selector+' [data-palabra-rim-ring]')?.getAnimations()[0]?.play();
+          },selector);
+        }
+        await waitAligned();
+        assert.equal(await group.locator(':scope > [data-palabra-rim-clip]').count(),1);
+      };
       const deniedBefore=deniedOptics.length;denyOptics.add(site.route);
       for(const page of [teacher,student]){
         await page.bringToFront();
@@ -377,6 +421,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           await page.waitForFunction(theme=>document.documentElement.getAttribute('data-theme')===theme,initialTheme);
           await page.waitForFunction(()=>!document.querySelector('[data-palabra-local-sweep]'));
           const initialAccent=await page.locator('html').getAttribute('data-student-accent');
+          const previousViewport=page.viewportSize();
+          await page.setViewportSize({width:1024,height:1194});
+          await page.locator('#student-accent-options').scrollIntoViewIfNeeded();
+          await auditRim(page,'#student-accent-options',page.locator('.accent-chip[data-accent="navy"]'),page.locator('.accent-chip[data-accent="original"]'),['navy','original']);
+          await page.waitForFunction(value=>document.documentElement.getAttribute('data-student-accent')===value,initialAccent);
+          await page.setViewportSize(previousViewport);
           await page.locator('.accent-chip[data-accent="navy"]').click();
           await page.waitForFunction(()=>document.documentElement.dataset.studentAccent==='navy');
           await page.waitForFunction(()=>document.querySelector('#student-accent-options > [data-palabra-rim-clip]')&&[...document.querySelectorAll('[data-palabra-optical-accent]')].every(n=>n.dataset.palabraOpticalAccent==='navy'));
@@ -432,6 +482,10 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(JSON.stringify([...db.votes]),beforeStyleVotes);
       assert.equal(await student.locator("#tab-pending:visible").count(),0);
       assert.equal(await student.locator("#teacher-projection-open:visible").count(),0);
+      await student.bringToFront();
+      await student.setViewportSize({width:834,height:1194});
+      await auditRim(student,'header nav',student.locator('#tab-ranking'),student.locator('#tab-dictionary'),['tab-ranking','tab-dictionary']);
+      assert.equal(await student.locator("#cards .entry-preview").count(),2);
       await student.setViewportSize({width:320,height:760});
       await student.locator("#tab-ranking").click();
       assert.equal(await student.locator("#tab-ranking").getAttribute("aria-current"),"page");
