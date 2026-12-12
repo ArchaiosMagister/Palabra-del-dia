@@ -171,6 +171,13 @@ export function recoverRimSample(sample,{id,target,key,now}){
  return sample&&sample.id===id&&sample.target===target&&sample.key===key&&
   Number.isFinite(now)&&Number.isFinite(sample.at)&&now>=sample.at&&now-sample.at<SELECTION_MS&&rimTransition(sample.box,sample.box)?sample.box:null;
 }
+// A section visit is keyed by its fixed native tab ID, not its DOM node.
+// Suspension, writing and filters consume a pending arrival; none of
+// them can arm another arrival on the same visit.
+export function catalogueArrivalState(previous,tabId,{active,blocked=false}={}){
+ const tab=tabId||previous.tab;
+ return {tab,pending:Boolean(active&&!blocked&&tab==='tab-dictionary'&&(tab!==previous.tab||previous.pending))};
+}
 export function mountPalabraGlass(picker){
  if(!picker)return null;
  const doc=document,root=doc.documentElement,nav=doc.querySelector('header nav[aria-label="Secciones"]'),review=doc.querySelector('#review-panel'),accentOptions=doc.querySelector('#student-accent-options');
@@ -185,7 +192,8 @@ export function mountPalabraGlass(picker){
  const texture=accentTexture(theme,accent),records=new Map(),rims=new Map(),animations=new Map(),cardArrivals=new Map();
  const session=createGlassSession({onStatus:s=>root.dataset.palabraOptics=s,
   mount:(host,kind,gpu,api,_snapshot,options)=>mountGlassSurface(host,kind,gpu,api,texture,{...options,captureRoot:host})});
- let active=false,enabled=false,disposed=false,frame=0,engine=null,enginePromise=null,curves=null,themeKey='',viewport='',lastFace=null,wasRevealed=false,cardPending=true,lastTab=null,gleam=null,gleamFrame=0,point=null;
+ let active=false,enabled=false,disposed=false,frame=0,engine=null,enginePromise=null,curves=null,themeKey='',viewport='',lastFace=null,wasRevealed=false,gleam=null,gleamFrame=0,point=null;
+ let catalogueVisit={tab:null,pending:false};
  const moving=()=>active&&!motion.matches&&!doc.hidden;
  const rimAllowed=()=>moving()&&!doc.querySelector('dialog[open]')&&!doc.activeElement?.matches('input,textarea,[contenteditable]');
  const selectionKey=()=>theme()+'|'+accentKey()+'|'+accent();
@@ -500,10 +508,14 @@ export function mountPalabraGlass(picker){
  function render(){
   frame=0;if(disposed)return;
   active=requested();root.dataset.palabraStyleChoice=choice;root.dataset.palabraStyle=active?'glass':'classic';if(picker.value!==choice)picker.value=choice;
+  const tab=selected(nav),shown=!!review&&!review.classList.contains('hidden');
+  const nextVisit=catalogueArrivalState(catalogueVisit,tab?.id,{active,blocked:!rimAllowed()||shown});
+  if(nextVisit.tab!==catalogueVisit.tab)clearCardArrivals();
+  catalogueVisit=nextVisit;
   if(!active||doc.hidden){
    appearanceIntent=false;clearAppearanceRim();stopSweep();visualKey='';
    stopOptics();cancelAll();clearRims();removeGleam();if(curves){restore(root,curves);curves=null;}
-   root.dataset.palabraOptics='classic';themeKey='';lastFace=null;wasRevealed=false;cardPending=true;lastTab=null;noticeVisible=false;
+   root.dataset.palabraOptics='classic';themeKey='';lastFace=null;wasRevealed=false;noticeVisible=false;
    // The rest of the app stays Classic and its GPU is detached. Only the
    // inert rim of an eligible public modal can move during suspension.
    refreshEntryRim();return;
@@ -514,27 +526,20 @@ export function mountPalabraGlass(picker){
   for(const node of animations.keys())if(!node.isConnected)cancel(node);
   // Only react to the presence of the native face/answer, not its text,
   // rating, word ID, review history or stored user identity.
-  const face=review?.querySelector('.review-word'),answer=review?.querySelector('.review-answer'),shown=!!review&&!review.classList.contains('hidden');
+  const face=review?.querySelector('.review-word'),answer=review?.querySelector('.review-answer');
   if(shown&&face&&face!==lastFace&&engine){
    if(answer&&!wasRevealed){
     for(const node of [...answer.children].filter(n=>n.matches('.entry-label,.entry-text')).slice(0,3))animate(node,'reveal',true);
    }else if(!answer)animate(face,'face',true);
   }
   lastFace=shown?face:null;wasRevealed=shown&&!!answer;
-  const tab=selected(nav);
-  if(tab!==lastTab){clearCardArrivals();lastTab=tab;cardPending=true;}
   const key=selectionKey();
   for(const [host,item] of cardArrivals)if(!rimAllowed()||shown||tab?.id!=='tab-dictionary'||!isPublicCardRim(host)||!rect(host)||item.key!==key||item.clip.parentNode!==host)clearCardArrival(host);
-  if(cardPending&&engine&&!shown&&tab?.id==='tab-dictionary'){
-   // An explicit return to the catalogue may produce an arrival. Never
-   // queue one behind typing, reduced motion or a filter interaction.
-   if(!rimAllowed())cardPending=false;
-   else{
-    const cards=[...doc.querySelectorAll(CARD_TARGETS)].filter(n=>rect(n)&&isPublicCardRim(n));
-    if(cards.length){
-     cardPending=false;let order=0;
-     for(const card of cards)if(order<MAX_CARD_ARRIVALS&&animatePublicCard(card,order))order++;
-    }
+  if(catalogueVisit.pending&&engine&&!shown&&tab?.id==='tab-dictionary'){
+   const cards=[...doc.querySelectorAll(CARD_TARGETS)].filter(n=>rect(n)&&isPublicCardRim(n));
+   if(cards.length){
+    catalogueVisit={...catalogueVisit,pending:false};let order=0;
+    for(const card of cards)if(order<MAX_CARD_ARRIVALS&&animatePublicCard(card,order))order++;
    }
   }
   // Public update status only: react to native visibility, never its text.
@@ -564,7 +569,7 @@ export function mountPalabraGlass(picker){
  picker.addEventListener('change',()=>{clearCardArrivals();stopSweep();appearanceIntent=false;clearAppearanceRim();if(gleam?.field||gleam?.card)removeGleam();if(STYLES.has(picker.value)){choice=picker.value;try{localStorage.setItem(STYLE_KEY,choice);}catch{}}if(frame)cancelAnimationFrame(frame);frame=0;render();},{signal});
  for(const q of [motion,transparency,contrast,forced])q.addEventListener('change',schedule,{signal});
  const filterSelector='#search,#word-sort,#course-select,#topic-filter,#history-filter,#favorites-only,#history-start,#history-end';
- for(const type of ['change','input'])doc.addEventListener(type,event=>{if(gleam?.field&&gleam.node===event.target)removeGleam();if(event.target?.matches?.(filterSelector)){cardPending=false;clearCardArrivals();schedule();}},{signal,capture:true});
+ for(const type of ['change','input'])doc.addEventListener(type,event=>{if(gleam?.field&&gleam.node===event.target)removeGleam();if(event.target?.matches?.(filterSelector)){catalogueVisit={...catalogueVisit,pending:false};clearCardArrivals();schedule();}},{signal,capture:true});
  function interrupt(event){for(const host of [...cardArrivals.keys()])if(host.contains(event.target)||!rimAllowed())clearCardArrival(host);if(appearanceRim&&appearance.contains(event.target))clearAppearanceRim();if(entryRim&&entryDialog?.contains(event.target))clearEntryRim();for(const node of [...animations.keys()])if(node.contains(event.target))cancel(node);schedule();}
  doc.addEventListener('focusin',interrupt,{signal,capture:true});doc.addEventListener('focusout',schedule,{signal,capture:true});doc.addEventListener('pointerdown',interrupt,{signal,capture:true,passive:true});
  for(const type of ['focusin','focusout','click'])doc.addEventListener(type,event=>{if(gleam?.card)removeGleam();if(type==='click'&&event.target?.closest?.(CARD_TARGETS))clearCardArrivals();},{signal,capture:true});

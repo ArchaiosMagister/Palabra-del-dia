@@ -523,13 +523,24 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#teacher-projection-open:visible").count(),0);
       await student.bringToFront();
       await student.setViewportSize({width:834,height:1194});
+      await auditRim(student,'header nav',student.locator('#tab-ranking'),student.locator('#tab-dictionary'),['tab-ranking','tab-dictionary']);
       await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-arrival-clip],[data-palabra-motion]'));
+      // Measure a settled native dictionary, then leave it before arming
+      // the arrival observer. The initial visit is not a return visit.
+      await student.locator('header nav').scrollIntoViewIfNeeded();
+      await student.evaluate(()=>new Promise(resolve=>{
+        let previous='',stable=0,frames=0;
+        const tick=()=>{const v=visualViewport,key=[innerWidth,innerHeight,scrollX,scrollY,v?.width,v?.height,v?.offsetLeft,v?.offsetTop,...[...document.querySelectorAll('#cards button.entry-preview[data-open-entry]')].flatMap(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height];})].map(x=>Number(x||0).toFixed(2)).join('/');
+          stable=key===previous?stable+1:0;previous=key;if(stable>=6||++frames>=180)resolve();else requestAnimationFrame(tick);
+        };requestAnimationFrame(tick);
+      }));
       await student.evaluate(()=>{
         const cards=document.querySelector('#cards'),seen=new WeakSet();
         const geometry=n=>{const r=n.getBoundingClientRect(),t=n.querySelector('.preview-term').getBoundingClientRect(),s=getComputedStyle(n);return {w:r.width,h:r.height,title:[t.x-r.x,t.y-r.y,t.width,t.height],ink:s.color,fill:s.backgroundColor,transform:s.transform,scale:s.scale,opacity:s.opacity};};
         const audit={baseline:[...cards.querySelectorAll('button.entry-preview[data-open-entry]')].map(geometry),samples:[]};
         window.__cardArrivalAudit=audit;
         const observer=new MutationObserver(()=>{
+          if(!audit.armed||document.querySelector('#tab-dictionary')?.getAttribute('aria-current')!=='page')return;
           for(const host of cards.querySelectorAll('button.entry-preview[data-open-entry]')){
             const clip=host.querySelector(':scope>[data-palabra-card-arrival-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
             if(!a||seen.has(a))continue;
@@ -538,7 +549,13 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           }
         });observer.observe(cards,{childList:true,subtree:true});window.__stopCardArrivalAudit=()=>observer.disconnect();
       });
-      await auditRim(student,'header nav',student.locator('#tab-ranking'),student.locator('#tab-dictionary'),['tab-ranking','tab-dictionary']);
+      await student.locator('#tab-ranking').click();
+      await student.waitForFunction(()=>document.querySelector('#tab-ranking')?.getAttribute('aria-current')==='page'&&document.querySelector('#dictionary').classList.contains('hidden')&&!document.querySelector('[data-palabra-card-arrival-clip]'));
+      // A render must have observed the genuine departure, including in
+      // WebKit where the native visibility changes before the next RAF.
+      await student.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await student.evaluate(()=>{window.__cardArrivalAudit.armed=true;});
+      await student.locator('#tab-dictionary').click();
       assert.equal(await student.locator("#cards .entry-preview").count(),2);
       {
         try{
@@ -554,6 +571,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
             for(const key of ['ink','fill','transform','scale','opacity'])assert.equal(after[key],before[key]);
           }
           await student.screenshot({path:path.join(root,'glass-screenshots',(engine===chromium?'chromium':'webkit')+'-'+site.name+'-catalogue-arrival.png'),animations:'allow'});
+          await student.evaluate(()=>{for(const ring of document.querySelectorAll('[data-palabra-card-arrival-ring]'))ring.getAnimations()[0]?.play();});
+          await student.waitForFunction(()=>!document.querySelector('[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static]'));
+          // Reselecting the same native section is not a new visit.
+          await student.locator('#tab-dictionary').click();
+          await student.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+          assert.equal(await student.evaluate(()=>window.__cardArrivalAudit.samples.length),audit.samples.length,'A single catalogue visit must not replay its arrival');
         }finally{
           await student.evaluate(()=>{
             window.__stopCardArrivalAudit();delete window.__stopCardArrivalAudit;delete window.__cardArrivalAudit;

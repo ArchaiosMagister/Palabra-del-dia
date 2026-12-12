@@ -225,3 +225,23 @@ test('GlassCard arrival: bounded decorative contour and stagger',()=>{
  assert.match(css,/\[data-palabra-card-arrival-clip\]\{[^}]*contain:paint;pointer-events:none/);
  assert.match(css,/\[data-palabra-card-arrival-ring\]\{[^}]*opacity:0;pointer-events:none/);
 });
+
+test('Catalogue arrival is consumed once per actual native section visit',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {catalogueArrivalState:update}=new Function('moduleURL',pref+'\nreturn {catalogueArrivalState};')(scopes[0]+dir+'/adapter.js');
+ const dictionary='tab-dictionary',ranking='tab-ranking';
+ const initial={tab:null,pending:false},armed={tab:dictionary,pending:true},consumed={tab:dictionary,pending:false};
+ assert.deepEqual(update(initial,dictionary,{active:true}),armed);
+ assert.deepEqual(update(armed,null,{active:true}),armed);
+ assert.deepEqual(update(consumed,null,{active:true}),consumed);
+ assert.deepEqual(update(consumed,dictionary,{active:true}),consumed);
+ for(const options of [{active:false},{active:true,blocked:true}]){
+  assert.deepEqual(update(armed,dictionary,options),consumed);
+  assert.deepEqual(update(consumed,dictionary,options),consumed);
+  assert.deepEqual(update(update(armed,dictionary,options),dictionary,{active:true}),consumed);
+ }
+ assert.deepEqual(update(consumed,ranking,{active:true}),{tab:ranking,pending:false});
+ assert.deepEqual(update({tab:ranking,pending:false},dictionary,{active:true}),armed);
+ assert.deepEqual(update({tab:ranking,pending:false},dictionary,{active:true,blocked:true}),consumed);
+});
