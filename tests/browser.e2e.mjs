@@ -310,7 +310,8 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await waitAligned();
         await page.evaluate(selector=>{
           const group=document.querySelector(selector),box=n=>{const r=n.getBoundingClientRect(),g=group.getBoundingClientRect();return [r.x-g.x,r.y-g.y,r.width,r.height];};
-          const seen=new WeakSet();window.__rimAudit={initial:box(group.querySelector('[data-palabra-rim-ring]')),samples:[],events:[]};
+          const dimensions=()=>{const r=group.getBoundingClientRect();return [r.width,r.height];};
+          const seen=new WeakSet();window.__rimAudit={initial:box(group.querySelector('[data-palabra-rim-ring]')),group:dimensions(),samples:[],events:[]};
           const gesture=e=>{
             const button=e.target?.closest?.('button');
             if(!button||!group.contains(button))return;
@@ -323,7 +324,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
             if(!a||seen.has(a)||window.__rimAudit.samples.length>=2)return;
             const selected=group.querySelector('button.active,button[aria-current="page"],button[aria-pressed="true"]');
             seen.add(a);a.pause();a.currentTime=window.__rimAudit.samples.length===0?110:0;
-            window.__rimAudit.samples.push({actual:box(ring),target:box(selected),id:selected.id||selected.dataset.accent,duration:a.effect.getTiming().duration,inert:ring.parentNode.inert,pointer:getComputedStyle(ring).pointerEvents});
+            window.__rimAudit.samples.push({actual:box(ring),target:box(selected),group:dimensions(),id:selected.id||selected.dataset.accent,duration:a.effect.getTiming().duration,inert:ring.parentNode.inert,pointer:getComputedStyle(ring).pointerEvents});
           });
           observer.observe(group,{childList:true,attributes:true,attributeFilter:['style']});
           window.__stopRimAudit=()=>{observer.disconnect();for(const type of ['pointerdown','click'])window.removeEventListener(type,gesture,true);};
@@ -345,6 +346,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
           const audit=await page.evaluate(()=>window.__rimAudit),[a,b]=audit.samples,diff=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
           assert.deepEqual([a.id,b.id],expected);
           assert.equal(a.duration,440);assert.equal(b.duration,440);
+          assert.ok(diff(a.group,audit.group)<=1&&diff(b.group,audit.group)<=1,'Selection changed the layout: '+JSON.stringify(audit));
           assert.ok(a.inert&&b.inert&&a.pointer==='none'&&b.pointer==='none');
           assert.ok(diff(a.actual,audit.initial)>1&&diff(a.actual,a.target)>1,JSON.stringify(audit));
           assert.ok(diff(a.actual,b.actual)<1.5,'Selection rim jumped: '+JSON.stringify(audit));
