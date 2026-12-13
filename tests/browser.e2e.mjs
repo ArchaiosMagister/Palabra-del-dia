@@ -1198,6 +1198,16 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await teacher.locator("#projection-random").isDisabled(),false);
       assert.equal(await teacher.locator("#projection-count").textContent(),"2 palabras pendientes.");
       // Chronological history, boundaries and return to the latest entry.
+      // The count can be rendered by fetchProjectionHistoryBatch while
+      // projectionHistoryLoading still disables navigation. Wait for the
+      // coherent, interactive final state; retain all boundary assertions.
+      await teacher.waitForFunction(()=>{
+        const prev=document.querySelector('#projection-history-prev');
+        const next=document.querySelector('#projection-history-next');
+        return document.querySelector('#presentation-dialog').open
+          && document.querySelector('#projection-history-count').textContent.trim()==='2 / 2'
+          && !prev.disabled && next.disabled;
+      },null,{timeout:5000});
       assert.equal((await teacher.locator("#projection-history-count").textContent()).trim(),"2 / 2");
       assert.equal(await teacher.locator("#projection-history-prev").isDisabled(),false);
       assert.equal(await teacher.locator("#projection-history-next").isDisabled(),true);
