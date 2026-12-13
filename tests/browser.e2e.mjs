@@ -264,6 +264,26 @@ test("Real-browser teacher projection and student realtime regression",async()=>
       assert.equal(await student.locator("#tab-pending:visible").count(),0,"Student must not see unpublished section");
       assert.equal(await student.locator("#teacher-projection-open:visible").count(),0,"Student must not see projection");
       assert.equal(await student.locator("#cards .entry-preview").count(),2,"Only two explained fixtures visible");
+
+      // The install-help disclosure was only 14 CSS px high on a phone.
+      // Measure and use the native control in both public course shells.
+      for(const width of [320,390,820]){
+        await student.setViewportSize({width,height:844});
+        const summary=student.locator('.site-icon-help > summary');
+        await summary.scrollIntoViewIfNeeded();
+        const sample=await summary.evaluate(n=>{
+          const r=n.getBoundingClientRect();
+          const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+          return {height:r.height,left:r.left,right:r.right,viewport:innerWidth,hit:hit===n||n.contains(hit)};
+        });
+        if(width<=800)assert.ok(sample.height>=43,site.name+' install-help touch target '+JSON.stringify(sample));
+        assert.ok(sample.hit&&sample.left>=-1&&sample.right<=sample.viewport+1,site.name+' install-help outside or obstructed '+JSON.stringify(sample));
+        const before=await summary.evaluate(n=>n.parentElement.open);
+        await summary.click();
+        assert.equal(await summary.evaluate(n=>n.parentElement.open),!before,site.name+' native help toggle');
+        await summary.click();
+      }
+      await student.setViewportSize({width:390,height:844});
       const beforeStyle=JSON.stringify(db.state.byCourse.get(site.course)),beforeStyleVotes=JSON.stringify([...db.votes]);
       // Loopback is secure for workers; production still registers only HTTPS.
       // First activate the optical renderer from the installed public shell.
