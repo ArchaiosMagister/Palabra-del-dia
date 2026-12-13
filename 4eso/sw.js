@@ -1,5 +1,5 @@
 // Cache only the public app shell. Never cache Supabase responses, QR credentials or authenticated API data.
-const CACHE = "palabra-shell-4eso-v42";
+const CACHE = "palabra-shell-4eso-v43";
 const OPTICS = ["./glass-713fd8123cb6f826/LICENSE.txt","./glass-713fd8123cb6f826/adapter.js","./glass-713fd8123cb6f826/dom-snapshot.js","./glass-713fd8123cb6f826/engine.js","./glass-713fd8123cb6f826/palabra.css","./glass-713fd8123cb6f826/runtime.js","./glass-713fd8123cb6f826/styles.css","./glass-713fd8123cb6f826/surface.js","./glass-713fd8123cb6f826/upstream.json","./glass-713fd8123cb6f826/manifest.json"];
 const SHELL = ["./", "./manifest.webmanifest", "./pwa-icon.svg", ...OPTICS];
 self.addEventListener("install", event => {
