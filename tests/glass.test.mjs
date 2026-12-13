@@ -263,3 +263,17 @@ test('GlassButton: fixed public navigation and update commands have a separate f
  assert.match(css,/box-shadow:var\(--pd-command-light\),inset 0 1px 0 var\(--pd-shine\),0 3px 9px var\(--pd-depth\)/);
  assert.ok(css.includes(':is(header nav>button:is(#tab-dictionary,#tab-ranking),#site-update)[data-palabra-command-glint]'),'Active rule must match base specificity');
 });
+
+test('CSS public command touch echo reuses the native pulse and a bounded inert ring',()=>{
+ const dir=read('index.html').match(/href="\.\/(glass-[a-f0-9]{16})\/palabra\.css"/)[1],s=read(dir+'/adapter.js'),css=read(dir+'/palabra.css');
+ const pref=s.slice(s.indexOf('export const STYLE_KEY'),s.indexOf('export function mountPalabraGlass')).replaceAll('export ','').replaceAll('import.meta.url','moduleURL');
+ const {touchPulseMs,touchRimFrames}=new Function('moduleURL',pref+'\nreturn {touchPulseMs,touchRimFrames};')(scopes[0]+dir+'/adapter.js');
+ const pulse=Number(read(dir+'/surface.js').match(/export const TOUCH_PULSE=([.\d]+);/)[1]);
+ assert.equal(pulse,.16);assert.equal(touchPulseMs(pulse),160);
+ const frames=touchRimFrames();
+ assert.deepEqual(frames.map(f=>f.offset),[0,.18,.50,1]);assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=.85));
+ assert.deepEqual(frames.at(-1),{offset:1,opacity:0,transform:'none'});
+ assert.match(s,/duration:touchPulseMs\(TOUCH_PULSE\)/);
+ assert.match(css,/\[data-palabra-touch-clip\]\{[^}]*contain:paint;pointer-events:none/);
+ assert.match(css,/\[data-palabra-touch-ring\]\{[^}]*opacity:0;transform-origin:center;pointer-events:none/);
+});
