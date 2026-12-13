@@ -592,6 +592,49 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await pointer('pointercancel','left','touch');await plain.waitForFunction(()=>!document.querySelector('[data-palabra-command-glint]'));
         await pointer('pointermove','right','touch');await plain.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
         assert.equal(await ranking.getAttribute('data-palabra-command-glint'),null);
+        // A short touch between rendering frames illuminates only the
+        // inert border; the native selection and backend stay untouched.
+        const touchAudit=await ranking.evaluate(n=>{
+          const r=n.getBoundingClientRect(),box=()=>{const q=n.getBoundingClientRect(),s=getComputedStyle(n);return {geometry:[q.x,q.y,q.width,q.height],fill:s.backgroundColor,image:s.backgroundImage,ink:s.color,label:n.textContent,selected:n.getAttribute('aria-current'),transform:s.transform,opacity:s.opacity};};
+          const before=box(),event=(type,id,x=r.left+r.width/2,y=r.top+r.height/2,primary=true,target=n)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',pointerId:id,isPrimary:primary,button:0,clientX:x,clientY:y}));
+          let clicks=0;const listener=()=>clicks++;n.addEventListener('click',listener);
+          try{
+            event('pointerdown',81);event('pointerup',81);
+            const clip=n.querySelector(':scope>[data-palabra-touch-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
+            if(!a)return {missing:true,before,style:document.documentElement.dataset.palabraStyle,optics:document.documentElement.dataset.palabraOptics,focus:document.activeElement?.tagName,moving:!!n.closest('[data-palabra-rim-moving]')};
+            a.pause();a.currentTime=55;
+            return {before,after:box(),duration:a.effect.getTiming().duration,opacity:Number(getComputedStyle(ring).opacity),transform:getComputedStyle(ring).transform,inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,contained:getComputedStyle(clip).contain.includes('paint'),clicks,count:document.querySelectorAll('[data-palabra-touch-clip]').length};
+          }finally{n.removeEventListener('click',listener);}
+        });
+        assert.ok(!touchAudit.missing,JSON.stringify(touchAudit));assert.deepEqual(touchAudit.after,touchAudit.before);
+        assert.equal(touchAudit.duration,160);assert.ok(touchAudit.opacity>.2&&touchAudit.transform!=='none');
+        assert.equal(touchAudit.inert,true);assert.equal(touchAudit.aria,'true');assert.equal(touchAudit.pointer,'none');assert.equal(touchAudit.contained,true);assert.equal(touchAudit.clicks,0);assert.equal(touchAudit.count,1);
+        await plain.screenshot({path:path.join(root,'glass-screenshots',(engine===chromium?'chromium':'webkit')+'-'+site.name+'-public-touch-echo.png'),animations:'allow'});
+        await ranking.evaluate(n=>n.querySelector('[data-palabra-touch-ring]')?.getAnimations()[0]?.play());
+        await plain.waitForFunction(()=>!document.querySelector('[data-palabra-touch-clip],[data-palabra-touch-static]'));
+        const rejected=await ranking.evaluate(n=>{
+          const r=n.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,counts=[];
+          const event=(type,id,dx=0,primary=true,target=n)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',pointerId:id,isPrimary:primary,button:0,clientX:x+dx,clientY:y}));
+          const check=()=>counts.push(document.querySelectorAll('[data-palabra-touch-clip]').length);
+          event('pointerdown',82);event('pointermove',82,15);event('pointermove',82);event('pointerup',82);check();
+          event('pointerdown',83);event('pointercancel',83);event('pointerup',83);check();
+          event('pointerdown',84);event('pointerdown',85,0,false);event('pointerup',84);check();
+          event('pointerdown',86);event('pointerup',86,r.width,true,document.body);check();
+          event('pointerdown',87);window.dispatchEvent(new Event('scroll'));event('pointerup',87);check();
+          return counts;
+        });
+        assert.deepEqual(rejected,[0,0,0,0,0]);
+        await plain.emulateMedia({reducedMotion:'reduce'});
+        await plain.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches&&!document.querySelector('[data-palabra-touch-clip]'));
+        const reduced=await ranking.evaluate(n=>{
+          const r=n.getBoundingClientRect();
+          for(const type of ['pointerdown','pointerup'])n.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',pointerId:88,isPrimary:true,button:0,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
+          return {motion:matchMedia('(prefers-reduced-motion: reduce)').matches,count:document.querySelectorAll('[data-palabra-touch-clip]').length};
+        });
+        assert.deepEqual(reduced,{motion:true,count:0});
+        await plain.emulateMedia({reducedMotion:'no-preference'});
+        await plain.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches&&document.documentElement.dataset.palabraOptics==='fallback');
+        await waitAligned();
         await plain.evaluate(()=>{
           const nav=document.querySelector('header nav');window.__movingPublic=false;
           const observer=new MutationObserver(()=>{
@@ -603,6 +646,12 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await ranking.click();await plain.waitForFunction(()=>document.querySelector('#tab-ranking').getAttribute('aria-current')==='page'&&window.__movingPublic);
         await pointer('pointermove','left');await plain.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
         assert.equal(await ranking.getAttribute('data-palabra-command-glint'),null);
+        const movingEcho=await ranking.evaluate(n=>{
+          const r=n.getBoundingClientRect();
+          for(const type of ['pointerdown','pointerup'])n.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:'touch',pointerId:89,isPrimary:true,button:0,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
+          return document.querySelectorAll('[data-palabra-touch-clip]').length;
+        });
+        assert.equal(movingEcho,0);
         await plain.evaluate(()=>{window.__stopMovingPublic();delete window.__stopMovingPublic;delete window.__movingPublic;document.querySelector('header nav [data-palabra-rim-ring]').getAnimations()[0]?.play();});
         await waitAligned();
         await dictionary.click();await plain.waitForFunction(()=>document.querySelector('#tab-dictionary').getAttribute('aria-current')==='page');await waitAligned();
@@ -1436,7 +1485,7 @@ test("Real-browser teacher projection and student realtime regression",async()=>
         await picker.selectOption("auto");
         await page.waitForFunction(()=>document.documentElement.dataset.palabraStyleChoice==="auto"&&document.documentElement.dataset.palabraStyle==="classic");
         await picker.selectOption("classic");
-        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static],[data-palabra-local-sweep],[data-palabra-command-glint],[data-palabra-rim-moving]").count(),0);
+        assert.equal(await page.locator("[data-schola-glass-active],[data-palabra-rim-clip],[data-palabra-motion],[data-palabra-gleam],[data-palabra-dialog-clip],[data-palabra-popup-clip],[data-palabra-popup-static],[data-palabra-field-glint],[data-palabra-card-glint],[data-palabra-card-arrival-clip],[data-palabra-card-arrival-static],[data-palabra-local-sweep],[data-palabra-command-glint],[data-palabra-rim-moving],[data-palabra-touch-clip],[data-palabra-touch-static]").count(),0);
       }
       assert.equal(JSON.stringify(db.state.byCourse.get(site.course)),beforeClassic);
       assert.equal(JSON.stringify([...db.votes]),votesBeforeClassic);
